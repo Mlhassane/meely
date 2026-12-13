@@ -1,31 +1,29 @@
-import { useCallback, useRef } from 'react';
-import { Animated } from 'react-native';
+import { useCallback } from 'react';
+import {
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import { useReduceMotion } from './useReduceMotion';
 
-/** Rebond d'échelle à l'appui (ressort), désactivé si animations réduites. */
+/** Rebond d'échelle à l'appui (ressort sur le thread UI), désactivé si animations réduites. */
 export function usePressScale(to = 0.97) {
   const reduce = useReduceMotion();
-  const scale = useRef(new Animated.Value(1)).current;
+  const scale = useSharedValue(1);
 
   const onPressIn = useCallback(() => {
     if (reduce) return;
-    Animated.spring(scale, {
-      toValue: to,
-      useNativeDriver: true,
-      speed: 40,
-      bounciness: 4,
-    }).start();
+    scale.value = withSpring(to, { damping: 20, stiffness: 400, mass: 0.6 });
   }, [scale, to, reduce]);
 
   const onPressOut = useCallback(() => {
     if (reduce) return;
-    Animated.spring(scale, {
-      toValue: 1,
-      useNativeDriver: true,
-      speed: 40,
-      bounciness: 6,
-    }).start();
+    scale.value = withSpring(1, { damping: 20, stiffness: 400, mass: 0.6 });
   }, [scale, reduce]);
 
-  return { scale, onPressIn, onPressOut };
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
+
+  return { animatedStyle, onPressIn, onPressOut };
 }

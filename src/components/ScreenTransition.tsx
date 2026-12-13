@@ -1,12 +1,14 @@
 
-import { useEffect, useRef, type ReactNode } from 'react';
-import {
-  Animated,
-  Dimensions,
-  StyleSheet,
-} from 'react-native';
+import { useEffect, type ReactNode } from 'react';
+import { Dimensions, StyleSheet } from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { useReduceMotion } from '../hooks/useReduceMotion';
-import { DURATION, EASE } from '../utils/motion';
+import { DURATION } from '../utils/motion';
 import { useTheme } from '../theme';
 
 export type TransitionMode = 'push' | 'pop' | 'fade';
@@ -30,52 +32,33 @@ export function ScreenTransition({
   const c = useTheme();
   const reduce = useReduceMotion();
 
-  const progress = useRef(
-    new Animated.Value(reduce ? 1 : 0),
-  ).current;
+  const progress = useSharedValue(reduce ? 1 : 0);
 
   useEffect(() => {
     if (reduce) {
-      progress.setValue(1);
+      progress.value = 1;
       return;
     }
 
-    progress.setValue(0);
-
-    Animated.timing(progress, {
-      toValue: 1,
+    progress.value = 0;
+    progress.value = withTiming(1, {
       duration: mode === 'fade' ? DURATION.base : DURATION.slow,
-      easing: EASE.out,
-      useNativeDriver: true,
-    }).start();
-
+      easing: Easing.bezier(0.22, 1, 0.36, 1),
+    });
   }, [progress, reduce, mode]);
 
-  const translateX = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange:
-      mode === 'push'
-        ? [WIDTH * 0.18, 0]
-        : mode === 'pop'
-          ? [-WIDTH * 0.07, 0]
-          : [0, 0],
-  });
-
-  const opacity = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: mode === 'fade' ? [0, 1] : [0.7, 1],
+  const animatedStyle = useAnimatedStyle(() => {
+    const distance =
+      mode === 'push' ? WIDTH * 0.18 : mode === 'pop' ? -WIDTH * 0.07 : 0;
+    return {
+      opacity: mode === 'fade' ? progress.value : 0.7 + 0.3 * progress.value,
+      transform: [{ translateX: distance * (1 - progress.value) }],
+    };
   });
 
   return (
     <Animated.View
-      style={[
-        styles.fill,
-        {
-          backgroundColor: c.bg,
-          opacity,
-          transform: [{ translateX }],
-        },
-      ]}
+      style={[styles.fill, { backgroundColor: c.bg }, animatedStyle]}
     >
       {children}
     </Animated.View>

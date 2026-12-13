@@ -51,6 +51,79 @@ Animated.parallel = animations => ({
 });
 Animated.sequence = Animated.parallel;
 
+/* Reanimated : mock synchrone minimal (le mock officiel tire l'init native
+   Worklets, absente sous Jest). Les shared values démarrent à leur valeur
+   initiale et les animations se résolvent immédiatement à leur cible. */
+jest.mock('react-native-reanimated', () => {
+  const React = require('react');
+  const { Text, View } = require('react-native');
+
+  const identity = x => x;
+  const Easing = {
+    linear: identity,
+    quad: identity,
+    cubic: identity,
+    exp: identity,
+    circle: identity,
+    sin: identity,
+    bezier: () => identity,
+    in: f => f,
+    out: f => f,
+    inOut: f => f,
+    step0: identity,
+    step1: identity,
+  };
+
+  const interpolate = (value, input, output) => {
+    if (value <= input[0]) return output[0];
+    const last = input.length - 1;
+    if (value >= input[last]) return output[last];
+    let i = 0;
+    while (value > input[i + 1]) i++;
+    const t =
+      (value - input[i]) / (input[i + 1] - input[i] || 1);
+    const a = output[i];
+    const b = output[i + 1];
+    if (typeof a === 'string' || typeof b === 'string') {
+      const num = s => parseFloat(String(s).replace(/[^0-9.-]/g, ''));
+      const unit = String(b).replace(/[-0-9.]/g, '');
+      return `${num(a) + (num(b) - num(a)) * t}${unit}`;
+    }
+    return a + (b - a) * t;
+  };
+
+  return {
+    __esModule: true,
+    default: {
+      View,
+      Text,
+      createAnimatedComponent: component => component,
+    },
+    View,
+    Text,
+    Easing,
+    Extrapolation: { CLAMP: 'clamp', EXTEND: 'extend', IDENTITY: 'identity' },
+    interpolate,
+    useSharedValue: initial => React.useRef({ value: initial }).current,
+    useAnimatedStyle: fn => fn(),
+    useAnimatedProps: fn => fn(),
+    useDerivedValue: fn => {
+      const ref = React.useRef(null);
+      if (ref.current == null) ref.current = { value: fn() };
+      return ref.current;
+    },
+    withSpring: value => value,
+    withTiming: value => value,
+    withDelay: (_delay, animation) => animation,
+    withRepeat: value => value,
+    withSequence: (...animations) => animations[animations.length - 1],
+    cancelAnimation: () => {},
+    runOnJS: fn => fn,
+    runOnUI: fn => fn,
+    createAnimatedComponent: component => component,
+  };
+});
+
 beforeEach(async () => {
   await AsyncStorageMock.clear();
 });

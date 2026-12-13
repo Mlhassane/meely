@@ -8,6 +8,6 @@ module.exports = {
       '<rootDir>/node_modules/lucide-react-native/dist/cjs/lucide-react-native.js',
   },
   transformIgnorePatterns: [
-    'node_modules/(?!((jest-)?react-native|@react-native(-community)?|lucide-react-native|react-native-svg)/)',
+    'node_modules/(?!((jest-)?react-native|react-native-reanimated|react-native-worklets|@react-native(-community)?|lucide-react-native|react-native-svg)/)',
   ],
 };

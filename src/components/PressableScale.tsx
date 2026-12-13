@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
 import {
-  Animated,
   Pressable,
   type PressableProps,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { usePressScale } from '../hooks/usePressScale';
 
 interface Props {
@@ -42,7 +42,7 @@ export function PressableScale({
   scaleTo,
   children,
 }: Props) {
-  const { scale, onPressIn: scaleIn, onPressOut: scaleOut } =
+  const { animatedStyle, onPressIn: scaleIn, onPressOut: scaleOut } =
     usePressScale(scaleTo);
   return (
     <Pressable
@@ -62,7 +62,7 @@ export function PressableScale({
       hitSlop={hitSlop}
       pressRetentionOffset={pressRetentionOffset}
       style={containerStyle}>
-      <Animated.View style={[style, { transform: [{ scale }] }]}>
+      <Animated.View style={[style, animatedStyle]}>
         {children}
       </Animated.View>
     </Pressable>

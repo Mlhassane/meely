@@ -1,13 +1,20 @@
 
 import { memo, useEffect, useRef, useState } from 'react';
 import {
-  Animated,
   Pressable,
   StyleSheet,
   Text,
   View,
   type ViewInstance,
 } from 'react-native';
+import Animated, {
+  Extrapolation,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withSpring,
+} from 'react-native-reanimated';
 
 import Svg, { Path } from 'react-native-svg';
 
@@ -53,12 +60,11 @@ function MessageBubbleBase({
   const reduce = useReduceMotion();
   const effect = message.effect;
 
-  const progress = useRef(
-    new Animated.Value(fresh && !reduce && effect !== 'none' ? 0 : 1),
-  ).current;
-
-  const press = useRef(new Animated.Value(1)).current;
-  const badge = useRef(new Animated.Value(0)).current;
+  const progress = useSharedValue(
+    fresh && !reduce && effect !== 'none' ? 0 : 1,
+  );
+  const press = useSharedValue(1);
+  const badge = useSharedValue(0);
 
   const bubbleRef = useRef<ViewInstance>(null);
 
@@ -77,21 +83,19 @@ function MessageBubbleBase({
   // Animation d'entrée
   useEffect(() => {
     if (reduce || !fresh || effect === 'none') {
-      progress.setValue(1);
+      progress.value = 1;
       return;
     }
 
     // Ressort façon iMessage : lancement rapide, léger dépassement,
     // pose en douceur (~0,35 s). Le « slam » est plus rebondissant.
-    Animated.spring(progress, {
-      toValue: 1,
-      useNativeDriver: true,
+    progress.value = withSpring(1, {
       ...(effect === 'slam'
         ? { damping: 11, stiffness: 170, mass: 0.9 }
         : effect === 'gentle'
           ? { damping: 20, stiffness: 220, mass: 0.8 }
           : { damping: 18, stiffness: 200, mass: 0.8 }),
-    }).start();
+    });
     // Hors bulle fraîche, pas d'animation d'entrée : pendant le défilement
     // d'un long fil, les bulles entrent dans la fenêtre par centaines —
     // les animer toutes coûtait cher à chaque ouverture.
@@ -100,38 +104,30 @@ function MessageBubbleBase({
   // Animation des réactions
   useEffect(() => {
     if (!current) {
-      badge.setValue(0);
+      badge.value = 0;
       return;
     }
 
     if (reduce) {
-      badge.setValue(1);
+      badge.value = 1;
       return;
     }
 
-    badge.setValue(0);
-
-    Animated.spring(badge, {
-      toValue: 1,
-      delay: 140,
-      useNativeDriver: true,
-      damping: 9,
-      stiffness: 280,
-      mass: 0.7,
-    }).start();
+    badge.value = 0;
+    badge.value = withDelay(
+      140,
+      withSpring(1, { damping: 9, stiffness: 280, mass: 0.7 }),
+    );
   }, [current, badge, reduce]);
 
   // Animation au toucher
   const pressTo = (to: number) => {
     if (reduce) return;
-
-    Animated.spring(press, {
-      toValue: to,
-      useNativeDriver: true,
+    press.value = withSpring(to, {
       damping: 18,
       stiffness: 320,
       mass: 0.6,
-    }).start();
+    });
   };
 
   // Ouverture du sélecteur de réactions
@@ -153,40 +149,68 @@ function MessageBubbleBase({
     setPickerOpen(false);
   };
 
-  // Opacité d'entrée : elle arrive avant la fin du mouvement, comme sur
-  // iMessage (la bulle est lisible pendant qu'elle se pose encore).
-  const opacity = progress.interpolate({
-    inputRange: [0, effect === 'slam' ? 0.15 : 0.25],
-    outputRange: [0, 1],
-    extrapolate: 'clamp',
-  });
-
-  // Transformations d'entrée : la bulle fraîche jaillit depuis le composer
-  // (départ bas + petite échelle, ancrée au coin du composer via
-  // `transformOrigin`) puis se pose dans le fil. Pas de glissade latérale :
-  // le trajet est vertical, comme le texte qui quitte le champ.
-  const transform = fresh
-    ? [
-        {
-          translateY: progress.interpolate({
-            inputRange: [0, 1],
-            outputRange:
+  // Opacité et transformations d'entrée (thread UI) : l'opacité arrive
+  // avant la fin du mouvement, comme sur iMessage (la bulle est lisible
+  // pendant qu'elle se pose encore). La bulle fraîche jaillit depuis le
+  // composer (départ bas + petite échelle, ancrée au coin du composer via
+  // `transformOrigin`) puis se pose dans le fil, sans glissade latérale.
+  const rowAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(
+      progress.value,
+      [0, effect === 'slam' ? 0.15 : 0.25],
+      [0, 1],
+      Extrapolation.CLAMP,
+    ),
+    transform: fresh
+      ? [
+          {
+            translateY: interpolate(
+              progress.value,
+              [0, 1],
               effect === 'slam'
                 ? [10, 0]
                 : effect === 'gentle'
                   ? [14, 0]
                   : [36, 0],
-          }),
-        },
-        {
-          scale: progress.interpolate({
-            inputRange: [0, 1],
-            outputRange:
-              effect === 'slam' ? [2.2, 1] : effect === 'gentle' ? [0.9, 1] : [0.75, 1],
-          }),
-        },
-      ]
-    : [];
+            ),
+          },
+          {
+            scale: interpolate(
+              progress.value,
+              [0, 1],
+              effect === 'slam'
+                ? [2.2, 1]
+                : effect === 'gentle'
+                  ? [0.9, 1]
+                  : [0.75, 1],
+            ),
+          },
+        ]
+      : [],
+  }));
+
+  const pressAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: press.value }],
+  }));
+
+  const badgeAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(
+      badge.value,
+      [0, 0.4],
+      [0, 1],
+      Extrapolation.CLAMP,
+    ),
+    transform: [
+      {
+        scale: interpolate(
+          badge.value,
+          [0, 1],
+          [0.2, 1],
+          Extrapolation.CLAMP,
+        ),
+      },
+    ],
+  }));
 
   // Arrondis des bulles façon iMessage
   const radius = {
@@ -229,8 +253,6 @@ function MessageBubbleBase({
         outgoing ? styles.rowOut : styles.rowIn,
         {
           marginTop: (first ? 8 : 2) + (current ? 10 : 0),
-          opacity,
-          transform,
           transformOrigin:
             effect === 'slam'
               ? '50% 50%'
@@ -238,6 +260,7 @@ function MessageBubbleBase({
                 ? '100% 100%'
                 : '0% 100%',
         },
+        rowAnimatedStyle,
       ]}
     >
       <View
@@ -246,11 +269,7 @@ function MessageBubbleBase({
           outgoing ? styles.colOut : styles.colIn,
         ]}
       >
-        <Animated.View
-          style={{
-            transform: [{ scale: press }],
-          }}
-        >
+        <Animated.View style={pressAnimatedStyle}>
           <Pressable
             ref={bubbleRef}
             onLongPress={openPicker}
@@ -307,22 +326,8 @@ function MessageBubbleBase({
                       : c.accent,
 
                     borderColor: c.bg,
-
-                    opacity: badge.interpolate({
-                      inputRange: [0, 0.4],
-                      outputRange: [0, 1],
-                      extrapolate: 'clamp',
-                    }),
-
-                    transform: [
-                      {
-                        scale: badge.interpolate({
-                          inputRange: [0, 1],
-                          outputRange: [0.2, 1],
-                        }),
-                      },
-                    ],
                   },
+                  badgeAnimatedStyle,
                 ]}
               >
                 <ReactionGlyph

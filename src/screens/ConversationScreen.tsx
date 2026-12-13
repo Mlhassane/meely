@@ -4,7 +4,6 @@ import {
   ActivityIndicator,
   Animated,
   Dimensions,
-  Easing,
   FlatList,
   Keyboard,
   Linking,
@@ -25,6 +24,15 @@ import {
   X,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Reanimated, {
+  Easing as ReanimatedEasing,
+  Extrapolation,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withTiming,
+} from 'react-native-reanimated';
 
 import { Avatar } from '../components/Avatar';
 import { Composer } from '../components/Composer';
@@ -142,55 +150,52 @@ function ConfettiPiece({
   config: ConfettiPieceConfig;
   height: number;
 }) {
-  const p = useRef(new Animated.Value(0)).current;
+  const p = useSharedValue(0);
 
   useEffect(() => {
-    const anim = Animated.timing(p, {
-      toValue: 1,
-      duration: config.duration,
-      delay: config.delay,
-      easing: Easing.linear,
-      useNativeDriver: true,
-    });
-    anim.start();
-    return () => anim.stop();
+    p.value = withDelay(
+      config.delay,
+      withTiming(1, {
+        duration: config.duration,
+        easing: ReanimatedEasing.linear,
+      }),
+    );
   }, [p, config]);
 
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(
+      p.value,
+      [0, 0.75, 1],
+      [1, 1, 0],
+      Extrapolation.CLAMP,
+    ),
+    transform: [
+      {
+        translateY: interpolate(p.value, [0, 1], [-24, height + 40]),
+      },
+      {
+        translateX: interpolate(p.value, [0, 1], [0, config.drift]),
+      },
+      {
+        rotate: `${interpolate(p.value, [0, 1], [0, config.spin])}deg`,
+      },
+    ],
+  }));
+
   return (
-    <Animated.View
-      style={{
-        position: 'absolute',
-        left: config.x,
-        top: 0,
-        width: config.size,
-        height: config.rect ? config.size * 0.5 : config.size,
-        borderRadius: config.rect ? 2 : config.size / 2,
-        backgroundColor: config.color,
-        opacity: p.interpolate({
-          inputRange: [0, 0.75, 1],
-          outputRange: [1, 1, 0],
-        }),
-        transform: [
-          {
-            translateY: p.interpolate({
-              inputRange: [0, 1],
-              outputRange: [-24, height + 40],
-            }),
-          },
-          {
-            translateX: p.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0, config.drift],
-            }),
-          },
-          {
-            rotate: p.interpolate({
-              inputRange: [0, 1],
-              outputRange: ['0deg', `${config.spin}deg`],
-            }),
-          },
-        ],
-      }}
+    <Reanimated.View
+      style={[
+        {
+          position: 'absolute',
+          left: config.x,
+          top: 0,
+          width: config.size,
+          height: config.rect ? config.size * 0.5 : config.size,
+          borderRadius: config.rect ? 2 : config.size / 2,
+          backgroundColor: config.color,
+        },
+        animatedStyle,
+      ]}
     />
   );
 }
@@ -266,53 +271,54 @@ function BalloonPiece({
   config: BalloonConfig;
   height: number;
 }) {
-  const p = useRef(new Animated.Value(0)).current;
+  const p = useSharedValue(0);
 
   useEffect(() => {
-    const anim = Animated.timing(p, {
-      toValue: 1,
-      duration: config.duration,
-      delay: config.delay,
-      easing: Easing.linear,
-      useNativeDriver: true,
-    });
-    anim.start();
-    return () => anim.stop();
+    p.value = withDelay(
+      config.delay,
+      withTiming(1, {
+        duration: config.duration,
+        easing: ReanimatedEasing.linear,
+      }),
+    );
   }, [p, config]);
 
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(
+      p.value,
+      [0, 0.85, 1],
+      [1, 1, 0],
+      Extrapolation.CLAMP,
+    ),
+    transform: [
+      {
+        translateY: interpolate(
+          p.value,
+          [0, 1],
+          [height + 60, -(config.h + 60)],
+        ),
+      },
+      {
+        translateX: interpolate(p.value, [0, 1], [0, config.drift]),
+      },
+      {
+        rotate: `${interpolate(p.value, [0, 0.5, 1], [0, config.sway, 0])}deg`,
+      },
+    ],
+  }));
+
   return (
-    <Animated.View
-      style={{
-        position: 'absolute',
-        left: config.x,
-        top: 0,
-        width: config.w,
-        alignItems: 'center',
-        opacity: p.interpolate({
-          inputRange: [0, 0.85, 1],
-          outputRange: [1, 1, 0],
-        }),
-        transform: [
-          {
-            translateY: p.interpolate({
-              inputRange: [0, 1],
-              outputRange: [height + 60, -(config.h + 60)],
-            }),
-          },
-          {
-            translateX: p.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0, config.drift],
-            }),
-          },
-          {
-            rotate: p.interpolate({
-              inputRange: [0, 0.5, 1],
-              outputRange: ['0deg', `${config.sway}deg`, '0deg'],
-            }),
-          },
-        ],
-      }}
+    <Reanimated.View
+      style={[
+        {
+          position: 'absolute',
+          left: config.x,
+          top: 0,
+          width: config.w,
+          alignItems: 'center',
+        },
+        animatedStyle,
+      ]}
     >
       <View
         style={{
@@ -338,7 +344,7 @@ function BalloonPiece({
           backgroundColor: 'rgba(255,255,255,0.35)',
         }}
       />
-    </Animated.View>
+    </Reanimated.View>
   );
 }
 
@@ -416,55 +422,52 @@ function Spark({
   spark: SparkConfig;
   delay: number;
 }) {
-  const p = useRef(new Animated.Value(0)).current;
+  const p = useSharedValue(0);
 
   useEffect(() => {
-    const anim = Animated.timing(p, {
-      toValue: 1,
-      duration: 1150,
+    p.value = withDelay(
       delay,
-      easing: Easing.linear,
-      useNativeDriver: true,
-    });
-    anim.start();
-    return () => anim.stop();
+      withTiming(1, {
+        duration: 1150,
+        easing: ReanimatedEasing.linear,
+      }),
+    );
   }, [p, delay]);
 
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(
+      p.value,
+      [0, 0.5, 1],
+      [1, 1, 0],
+      Extrapolation.CLAMP,
+    ),
+    transform: [
+      {
+        translateX: interpolate(p.value, [0, 1], [0, spark.dx]),
+      },
+      {
+        translateY: interpolate(p.value, [0, 1], [0, spark.dy + 90]),
+      },
+      {
+        scale: interpolate(p.value, [0, 1], [1, 0.4]),
+      },
+    ],
+  }));
+
   return (
-    <Animated.View
-      style={{
-        position: 'absolute',
-        left: x,
-        top: y,
-        width: spark.size,
-        height: spark.size,
-        borderRadius: spark.size / 2,
-        backgroundColor: spark.color,
-        opacity: p.interpolate({
-          inputRange: [0, 0.5, 1],
-          outputRange: [1, 1, 0],
-        }),
-        transform: [
-          {
-            translateX: p.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0, spark.dx],
-            }),
-          },
-          {
-            translateY: p.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0, spark.dy + 90],
-            }),
-          },
-          {
-            scale: p.interpolate({
-              inputRange: [0, 1],
-              outputRange: [1, 0.4],
-            }),
-          },
-        ],
-      }}
+    <Reanimated.View
+      style={[
+        {
+          position: 'absolute',
+          left: x,
+          top: y,
+          width: spark.size,
+          height: spark.size,
+          borderRadius: spark.size / 2,
+          backgroundColor: spark.color,
+        },
+        animatedStyle,
+      ]}
     />
   );
 }

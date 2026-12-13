@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { useRef } from 'react';
-import { Animated, Pressable, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { usePressScale } from '../hooks/usePressScale';
 
 interface Props {
@@ -11,7 +12,7 @@ interface Props {
 
 /** Bouton icône avec zone tactile confortable et rebond à l'appui. */
 export function IconButton({ onPress, label, children }: Props) {
-  const { scale, onPressIn: scaleIn, onPressOut: scaleOut } =
+  const { animatedStyle, onPressIn: scaleIn, onPressOut: scaleOut } =
     usePressScale(0.88);
   const lastFire = useRef(0);
 
@@ -38,7 +39,7 @@ export function IconButton({ onPress, label, children }: Props) {
       accessibilityLabel={label}
       hitSlop={8}
       style={({ pressed }) => [styles.base, pressed && styles.pressed]}>
-      <Animated.View style={{ transform: [{ scale }] }}>{children}</Animated.View>
+      <Animated.View style={animatedStyle}>{children}</Animated.View>
     </Pressable>
   );
 }
