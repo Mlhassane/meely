@@ -1,0 +1,1624 @@
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Animated,
+  Dimensions,
+  Easing,
+  FlatList,
+  Keyboard,
+  Linking,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
+import { BlurView } from '@react-native-community/blur';
+import {
+  ChevronLeft,
+  ChevronRight,
+  MessageSquare,
+  Phone,
+  Sparkles,
+  X,
+} from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { Avatar } from '../components/Avatar';
+import { Composer } from '../components/Composer';
+import { EmptyState } from '../components/EmptyState';
+import { IconButton } from '../components/IconButton';
+import { PressableScale } from '../components/PressableScale';
+import { MessageBubble } from '../components/MessageBubble';
+import type { ReactionKey } from '../components/ReactionPicker';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
+import { useReduceMotion } from '../hooks/useReduceMotion';
+import {
+  copyTextToClipboard,
+  getCachedMessages,
+  isMessagesCacheFresh,
+  loadMessagesPage,
+  markRead,
+  onSmsReceived,
+  putMessagesCache,
+  sendSms,
+} from '../services/sms';
+import { useThemeMode } from '../store/appStore';
+import {
+  loadAiApiKey,
+  loadDraft,
+  loadThreadBgs,
+  loadThreadColors,
+  loadThreadTextSizes,
+  saveDraft,
+  saveThreadColor,
+  threadStorageKey,
+} from '../services/storage';
+import { useTheme } from '../theme';
+import type { MessageEffect, SmsMessage } from '../types';
+import { formatDaySeparator, formatTime } from '../utils/date';
+import {
+  buildConversationItems,
+  type ConversationItem,
+} from '../utils/messages';
+import {
+  extractReactions,
+  formatReaction,
+  parseReaction,
+} from '../utils/reactions';
+import { detectEffectForText } from '../utils/effects';
+import { hasEnvAiKey, suggestRepliesCloud } from '../services/ai';
+import { suggestReplies } from '../utils/suggestions';
+import { displayName} from '../utils/phone';
+
+interface Props {
+  threadId: number;
+  address: string;
+  contactName?: string;
+  onBack: () => void;
+  onOpenSettings: () => void;
+  onThreadCreated: (threadId: number) => void;
+}
+
+const PENDING_WINDOW_MS = 60_000;
+
+/** Messages chargés par page : la dernière page à l'ouverture, puis par tranches en scrollant vers le haut. */
+const PAGE_SIZE = 100;
+
+/** Convertit une couleur hexadécimale en rgba. */
+function withAlpha(hex: string, alpha: number) {
+  const value = hex.replace('#', '');
+
+  const normalized =
+    value.length === 3
+      ? value.split('').map(char => char + char).join('')
+      : value;
+
+  const red = parseInt(normalized.slice(0, 2), 16);
+  const green = parseInt(normalized.slice(2, 4), 16);
+  const blue = parseInt(normalized.slice(4, 6), 16);
+
+  return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+}
+
+/** Fusionne deux fenêtres du même fil en dédupliquant par id, tri chronologique. */
+function mergeMessages(a: SmsMessage[], b: SmsMessage[]): SmsMessage[] {
+  const byId = new Map<number, SmsMessage>();
+  for (const m of a) byId.set(m.id, m);
+  for (const m of b) byId.set(m.id, m);
+  return [...byId.values()].sort((x, y) => x.date - y.date || x.id - y.id);
+}
+
+/* ------------------------------------------------------------------ */
+/* Confettis plein écran (effet « Confettis » façon iMessage)          */
+/* ------------------------------------------------------------------ */
+
+const CONFETTI_COLORS = [
+  '#0A84FF',
+  '#FF6B9D',
+  '#FFD60A',
+  '#30D158',
+  '#BF5AF2',
+  '#FF9F0A',
+];
+
+interface ConfettiPieceConfig {
+  x: number;
+  drift: number;
+  spin: number;
+  size: number;
+  rect: boolean;
+  color: string;
+  duration: number;
+  delay: number;
+}
+
+function ConfettiPiece({
+  config,
+  height,
+}: {
+  config: ConfettiPieceConfig;
+  height: number;
+}) {
+  const p = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const anim = Animated.timing(p, {
+      toValue: 1,
+      duration: config.duration,
+      delay: config.delay,
+      easing: Easing.linear,
+      useNativeDriver: true,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [p, config]);
+
+  return (
+    <Animated.View
+      style={{
+        position: 'absolute',
+        left: config.x,
+        top: 0,
+        width: config.size,
+        height: config.rect ? config.size * 0.5 : config.size,
+        borderRadius: config.rect ? 2 : config.size / 2,
+        backgroundColor: config.color,
+        opacity: p.interpolate({
+          inputRange: [0, 0.75, 1],
+          outputRange: [1, 1, 0],
+        }),
+        transform: [
+          {
+            translateY: p.interpolate({
+              inputRange: [0, 1],
+              outputRange: [-24, height + 40],
+            }),
+          },
+          {
+            translateX: p.interpolate({
+              inputRange: [0, 1],
+              outputRange: [0, config.drift],
+            }),
+          },
+          {
+            rotate: p.interpolate({
+              inputRange: [0, 1],
+              outputRange: ['0deg', `${config.spin}deg`],
+            }),
+          },
+        ],
+      }}
+    />
+  );
+}
+
+/** Pluie de confettis déclenchée à l'envoi. */
+function ConfettiBurst({ onDone }: { onDone: () => void }) {
+  const { width, height } = Dimensions.get('window');
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
+
+  const pieces = useMemo<ConfettiPieceConfig[]>(
+    () =>
+      Array.from({ length: 36 }, () => ({
+        x: Math.random() * width,
+        drift: (Math.random() - 0.5) * 180,
+        spin: (Math.random() - 0.5) * 1080,
+        size: 6 + Math.random() * 7,
+        rect: Math.random() > 0.5,
+        color:
+          CONFETTI_COLORS[
+            Math.floor(Math.random() * CONFETTI_COLORS.length)
+          ],
+        duration: 1300 + Math.random() * 600,
+        delay: Math.random() * 250,
+      })),
+    [width],
+  );
+
+  useEffect(() => {
+    const timer = setTimeout(() => doneRef.current(), 2400);
+    return () => clearTimeout(timer);
+  }, []);
+
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        zIndex: 40,
+        elevation: 40,
+      }}
+    >
+      {pieces.map((config, i) => (
+        <ConfettiPiece key={i} config={config} height={height} />
+      ))}
+    </View>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Ballons qui montent (effet « Ballons »)                             */
+/* ------------------------------------------------------------------ */
+
+interface BalloonConfig {
+  x: number;
+  drift: number;
+  sway: number;
+  w: number;
+  h: number;
+  color: string;
+  duration: number;
+  delay: number;
+}
+
+function BalloonPiece({
+  config,
+  height,
+}: {
+  config: BalloonConfig;
+  height: number;
+}) {
+  const p = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const anim = Animated.timing(p, {
+      toValue: 1,
+      duration: config.duration,
+      delay: config.delay,
+      easing: Easing.linear,
+      useNativeDriver: true,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [p, config]);
+
+  return (
+    <Animated.View
+      style={{
+        position: 'absolute',
+        left: config.x,
+        top: 0,
+        width: config.w,
+        alignItems: 'center',
+        opacity: p.interpolate({
+          inputRange: [0, 0.85, 1],
+          outputRange: [1, 1, 0],
+        }),
+        transform: [
+          {
+            translateY: p.interpolate({
+              inputRange: [0, 1],
+              outputRange: [height + 60, -(config.h + 60)],
+            }),
+          },
+          {
+            translateX: p.interpolate({
+              inputRange: [0, 1],
+              outputRange: [0, config.drift],
+            }),
+          },
+          {
+            rotate: p.interpolate({
+              inputRange: [0, 0.5, 1],
+              outputRange: ['0deg', `${config.sway}deg`, '0deg'],
+            }),
+          },
+        ],
+      }}
+    >
+      <View
+        style={{
+          width: config.w,
+          height: config.h,
+          borderRadius: config.w / 2,
+          backgroundColor: config.color,
+        }}
+      />
+      <View
+        style={{
+          width: 6,
+          height: 6,
+          marginTop: -3,
+          backgroundColor: config.color,
+          transform: [{ rotate: '45deg' }],
+        }}
+      />
+      <View
+        style={{
+          width: 1,
+          height: 26,
+          backgroundColor: 'rgba(255,255,255,0.35)',
+        }}
+      />
+    </Animated.View>
+  );
+}
+
+/** Ballons colorés qui s’envolent (effet d’envoi « Ballons »). */
+function BalloonsBurst({ onDone }: { onDone: () => void }) {
+  const { width, height } = Dimensions.get('window');
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
+
+  const pieces = useMemo<BalloonConfig[]>(
+    () =>
+      Array.from({ length: 12 }, () => {
+        const w = 38 + Math.random() * 22;
+        return {
+          x: Math.random() * Math.max(1, width - 60),
+          drift: (Math.random() - 0.5) * 140,
+          sway: (Math.random() - 0.5) * 16,
+          w,
+          h: w * 1.25,
+          color:
+            CONFETTI_COLORS[
+              Math.floor(Math.random() * CONFETTI_COLORS.length)
+            ],
+          duration: 2800 + Math.random() * 1000,
+          delay: Math.random() * 500,
+        };
+      }),
+    [width],
+  );
+
+  useEffect(() => {
+    const timer = setTimeout(() => doneRef.current(), 4200);
+    return () => clearTimeout(timer);
+  }, []);
+
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        zIndex: 40,
+        elevation: 40,
+      }}
+    >
+      {pieces.map((config, i) => (
+        <BalloonPiece key={i} config={config} height={height} />
+      ))}
+    </View>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Feux d’artifice (effet « Feux d’artifice »)                         */
+/* ------------------------------------------------------------------ */
+
+interface SparkConfig {
+  dx: number;
+  dy: number;
+  size: number;
+  color: string;
+}
+
+function Spark({
+  x,
+  y,
+  spark,
+  delay,
+}: {
+  x: number;
+  y: number;
+  spark: SparkConfig;
+  delay: number;
+}) {
+  const p = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const anim = Animated.timing(p, {
+      toValue: 1,
+      duration: 1150,
+      delay,
+      easing: Easing.linear,
+      useNativeDriver: true,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [p, delay]);
+
+  return (
+    <Animated.View
+      style={{
+        position: 'absolute',
+        left: x,
+        top: y,
+        width: spark.size,
+        height: spark.size,
+        borderRadius: spark.size / 2,
+        backgroundColor: spark.color,
+        opacity: p.interpolate({
+          inputRange: [0, 0.5, 1],
+          outputRange: [1, 1, 0],
+        }),
+        transform: [
+          {
+            translateX: p.interpolate({
+              inputRange: [0, 1],
+              outputRange: [0, spark.dx],
+            }),
+          },
+          {
+            translateY: p.interpolate({
+              inputRange: [0, 1],
+              outputRange: [0, spark.dy + 90],
+            }),
+          },
+          {
+            scale: p.interpolate({
+              inputRange: [0, 1],
+              outputRange: [1, 0.4],
+            }),
+          },
+        ],
+      }}
+    />
+  );
+}
+
+function Firework({
+  x,
+  y,
+  delay,
+}: {
+  x: number;
+  y: number;
+  delay: number;
+}) {
+  const sparks = useMemo<SparkConfig[]>(
+    () =>
+      Array.from({ length: 22 }, () => {
+        const angle = Math.random() * Math.PI * 2;
+        const dist = 70 + Math.random() * 150;
+        return {
+          dx: Math.cos(angle) * dist,
+          dy: Math.sin(angle) * dist,
+          size: 3 + Math.random() * 4,
+          color:
+            CONFETTI_COLORS[
+              Math.floor(Math.random() * CONFETTI_COLORS.length)
+            ],
+        };
+      }),
+    [],
+  );
+
+  return (
+    <>
+      {sparks.map((spark, i) => (
+        <Spark key={i} x={x} y={y} spark={spark} delay={delay} />
+      ))}
+    </>
+  );
+}
+
+/** Trois gerbes qui éclatent (effet d’envoi « Feux d’artifice »). */
+function FireworksBurst({ onDone }: { onDone: () => void }) {
+  const { width, height } = Dimensions.get('window');
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
+
+  const bursts = useMemo(
+    () => [
+      { x: width * (0.25 + Math.random() * 0.2), y: height * 0.28, delay: 0 },
+      { x: width * (0.55 + Math.random() * 0.25), y: height * 0.2, delay: 350 },
+      { x: width * (0.35 + Math.random() * 0.3), y: height * 0.38, delay: 700 },
+    ],
+    [width, height],
+  );
+
+  useEffect(() => {
+    const timer = setTimeout(() => doneRef.current(), 2600);
+    return () => clearTimeout(timer);
+  }, []);
+
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        zIndex: 40,
+        elevation: 40,
+      }}
+    >
+      {bursts.map((burst, i) => (
+        <Firework key={i} {...burst} />
+      ))}
+    </View>
+  );
+}
+
+export function ConversationScreen({
+  threadId,
+  address,
+  contactName,
+  onBack,
+  onOpenSettings,
+  onThreadCreated,
+}: Props) {
+  const c = useTheme();
+  const insets = useSafeAreaInsets();
+  const keyboard = useKeyboardHeight();
+  const reduceMotion = useReduceMotion();
+  const { effectsEnabled } = useThemeMode();
+
+  const listRef = useRef<FlatList<ConversationItem>>(null);
+  const pinned = useRef(true);
+  const loadingOlderRef = useRef(false);
+  const cloudForRef = useRef(-1);
+  const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fxCursorRef = useRef<number | null>(null);
+
+  const [messages, setMessages] = useState<SmsMessage[]>(
+    () => getCachedMessages(threadId, address) ?? [],
+  );
+  const [loaded, setLoaded] = useState(
+    () => getCachedMessages(threadId, address) != null,
+  );
+  const [outgoing, setOutgoing] = useState<SmsMessage[]>([]);
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [hasMoreOlder, setHasMoreOlder] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [effectOpen, setEffectOpen] = useState(false);
+  const [screenFx, setScreenFx] = useState<{
+    kind: 'confetti' | 'balloons' | 'fireworks';
+    key: number;
+  } | null>(null);
+  const [bubbleColor, setBubbleColor] = useState<string | null>(null);
+  const [aiApiKey, setAiApiKey] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [cloudSuggestions, setCloudSuggestions] = useState<string[] | null>(
+    null,
+  );
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [textScale, setTextScale] = useState(1);
+  const [bgColor, setBgColor] = useState<string | null>(null);
+  const [pendingReactions, setPendingReactions] = useState<
+    Record<number, ReactionKey | null>
+  >({});
+
+  const name = displayName(contactName, address);
+
+  const load = useCallback(async () => {
+    try {
+      // Dernière page seulement : fusionnée à la fenêtre déjà affichée
+      // (les pages anciennes éventuellement chargées sont conservées).
+      const page = await loadMessagesPage(threadId, address, 0, PAGE_SIZE);
+
+      setMessages(prev => {
+        const merged = mergeMessages(prev, page);
+        putMessagesCache(threadId, address, merged);
+        return merged;
+      });
+      setHasMoreOlder(page.length >= PAGE_SIZE);
+
+      // Fil ouvert = lu, y compris pour les messages arrivés entre-temps.
+      if (threadId >= 0) markRead(threadId).catch(() => {});
+    } catch {
+      setError('Impossible de charger cette conversation.');
+    } finally {
+      setLoaded(true);
+    }
+  }, [threadId, address]);
+
+  // Défilement vers le haut : charge la page de messages suivante (plus anciens).
+  const loadOlder = useCallback(async () => {
+    if (loadingOlderRef.current || !hasMoreOlder) return;
+
+    const oldest = messages[0];
+    if (!oldest) return;
+
+    loadingOlderRef.current = true;
+    try {
+      const page = await loadMessagesPage(
+        threadId,
+        address,
+        oldest.date,
+        PAGE_SIZE,
+      );
+
+      if (page.length < PAGE_SIZE) {
+        setHasMoreOlder(false);
+      }
+
+      if (page.length > 0) {
+        setMessages(prev => {
+          const merged = mergeMessages(prev, page);
+          putMessagesCache(threadId, address, merged);
+          return merged;
+        });
+      }
+    } catch {
+      // Échec silencieux : nouvel essai au prochain défilement en haut.
+    } finally {
+      loadingOlderRef.current = false;
+    }
+  }, [threadId, address, messages, hasMoreOlder]);
+
+  useEffect(() => {
+    // Cache mémoire récent : pas la peine de re-scanner le fil natif, la
+    // liste affichée est déjà à jour (les SMS entrants invalident le cache).
+    if (!isMessagesCacheFresh(threadId, address, 15_000)) {
+      load();
+    }
+
+    if (threadId >= 0) {
+      markRead(threadId).catch(() => {});
+    }
+  }, [load, threadId, address]);
+
+  // Brouillon persistant : restauré à l'ouverture, sauvegardé (débouncé)
+  // à chaque frappe pour retrouver un message commencé.
+  useEffect(() => {
+    let alive = true;
+    loadDraft(threadId, address).then(saved => {
+      if (alive && saved) setDraft(prev => (prev ? prev : saved));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [threadId, address]);
+
+  useEffect(() => {
+    if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
+    draftTimerRef.current = setTimeout(() => {
+      saveDraft(threadId, address, draft).catch(() => {});
+    }, 400);
+    return () => {
+      if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
+    };
+  }, [draft, threadId, address]);
+
+  // Apparence du fil (panneau + / page de détail) : couleur, taille du
+  // texte et fond, persistées par conversation.
+  useEffect(() => {
+    let alive = true;
+    const key = threadStorageKey(threadId, address);
+    Promise.all([
+      loadThreadColors(),
+      loadThreadTextSizes(),
+      loadThreadBgs(),
+    ]).then(([colors, sizes, bgs]) => {
+      if (!alive) return;
+      setBubbleColor(colors[key] ?? null);
+      const size = sizes[key];
+      setTextScale(size === 's' ? 0.9 : size === 'l' ? 1.15 : 1);
+      setBgColor(bgs[key] ?? null);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [threadId, address]);
+
+  useEffect(() => onSmsReceived(load), [load]);
+
+  // La bannière d'erreur s'efface toute seule après quelques secondes.
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => setError(null), 4000);
+    return () => clearTimeout(timer);
+  }, [error]);
+
+  // Maintient la position sur le dernier message lorsque le clavier apparaît.
+  useEffect(() => {
+    if (keyboard.visible && pinned.current) {
+      listRef.current?.scrollToOffset({
+        offset: 0,
+        animated: true,
+      });
+    }
+  }, [keyboard.visible]);
+
+  // Envoi du message.
+  const send = useCallback(
+    async (effect?: MessageEffect, bodyOverride?: string) => {
+    const body = (bodyOverride ?? draft).trim();
+
+    if (!body || sending) return;
+
+    // Détection automatique façon iMessage : un mot-clé festif dans le
+    // texte déclenche l'effet plein écran, sauf choix manuel prioritaire
+    // (et sauf si les effets sont désactivés dans les réglages).
+    const resolvedEffect = effectsEnabled
+      ? (effect ?? detectEffectForText(body))
+      : undefined;
+
+    // Le brouillon part avec le message : on vide le stockage du fil.
+    saveDraft(threadId, address, '').catch(() => {});
+
+    const optimistic: SmsMessage = {
+      id: -Date.now(),
+      threadId,
+      address,
+      contactName,
+      body,
+      date: Date.now(),
+      type: 'sent',
+      read: true,
+      effect: resolvedEffect,
+    };
+
+    setSending(true);
+    setError(null);
+    setEffectOpen(false);
+    setAttachOpen(false);
+    setShowSuggestions(false);
+    setCloudSuggestions(null);
+    cloudForRef.current = -1;
+    setDraft('');
+    pinned.current = true;
+
+    // La bulle optimiste apparaît aussitôt dans le fil ; son animation
+    // d'entrée la fait jaillir depuis le composer (voir MessageBubble),
+    // ce qui relie visuellement le champ de saisie au message envoyé.
+    setOutgoing(prev => [...prev, optimistic]);
+
+    if (
+      (resolvedEffect === 'confetti' ||
+        resolvedEffect === 'balloons' ||
+        resolvedEffect === 'fireworks') &&
+      !reduceMotion
+    ) {
+      setScreenFx({ kind: resolvedEffect, key: Date.now() });
+    }
+
+    listRef.current?.scrollToOffset({
+      offset: 0,
+      animated: true,
+    });
+
+    try {
+      const createdThreadId = await sendSms(address, body);
+
+      if (threadId < 0 && createdThreadId >= 0) {
+        onThreadCreated(createdThreadId);
+      }
+
+      await load();
+    } catch {
+      setOutgoing(prev =>
+        prev.filter(message => message.id !== optimistic.id),
+      );
+
+      setDraft(prev => (prev ? `${body}\n${prev}` : body));
+      setError("Le message n'a pas pu être envoyé.");
+    } finally {
+      setSending(false);
+    }
+  }, [
+    draft,
+    sending,
+    threadId,
+    address,
+    contactName,
+    onThreadCreated,
+    load,
+    reduceMotion,
+    effectsEnabled,
+  ]);
+
+  // Construction de la liste et suppression des doublons provisoires.
+  const { items, reactionsById } = useMemo(() => {
+    const pending = outgoing.map(message => ({
+      type: message.type,
+      body: message.body,
+      date: message.date,
+    }));
+
+    const covered = (message: SmsMessage) =>
+      pending.some(
+        pendingMessage =>
+          pendingMessage.type === message.type &&
+          pendingMessage.body === message.body &&
+          Math.abs(message.date - pendingMessage.date) <
+            PENDING_WINDOW_MS,
+      );
+
+    // Les SMS de réaction (format MeelyReact) sont masqués et résolus en
+    // badges sur leurs messages d'origine.
+    const { visible, byId } = extractReactions([
+      ...messages.filter(message => !covered(message)),
+      ...outgoing,
+    ]);
+
+    const chronological = buildConversationItems(visible);
+
+    return { items: chronological.reverse(), reactionsById: byId };
+  }, [messages, outgoing]);
+
+  // Une réaction optimiste devient inutile dès que le SMS correspondant
+  // est résolu dans l'historique chargé.
+  useEffect(() => {
+    setPendingReactions(prev => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of reactionsById.keys()) {
+        if (id in next) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [reactionsById]);
+
+  // Clé API IA (optionnelle) : sans elle, suggestions 100 % locales.
+  useEffect(() => {
+    let alive = true;
+    loadAiApiKey().then(k => {
+      if (alive && k) setAiApiKey(k);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Réponses suggérées : locales immédiates, remplacées par le cloud
+  // (si clé configurée) dès qu'un nouveau message reçu arrive.
+  const localSuggestions = useMemo(() => suggestReplies(messages), [messages]);
+  const lastIncomingId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m && m.type === 'inbox') return m.id;
+    }
+    return -1;
+  }, [messages]);
+
+  // Suggestions masquées par défaut : seul le bouton ✦ est affiché.
+  // Un tap révèle les puces ; l'envoi (et chaque nouveau message reçu)
+  // les referme.
+  useEffect(() => {
+    setCloudSuggestions(null);
+    setShowSuggestions(false);
+    cloudForRef.current = -1;
+  }, [lastIncomingId]);
+
+  // Déclenchement explicite : lit le fil et demande des suggestions à l'IA.
+  const forceCloudSuggestions = () => {
+    setShowSuggestions(true);
+    if (aiLoading) return;
+    if (cloudForRef.current === lastIncomingId) return;
+    cloudForRef.current = lastIncomingId;
+    setAiLoading(true);
+    suggestRepliesCloud(messages, aiApiKey).then(s => {
+      setAiLoading(false);
+      if (s) setCloudSuggestions(s);
+      else setError("L’IA n’a pas pu générer de suggestions.");
+    });
+  };
+
+  // Déclencheur local façon iMessage : un SMS fraîchement reçu contenant
+  // un mot-clé festif lance l'effet sur ce téléphone uniquement.
+  useEffect(() => {
+    if (messages.length === 0) return;
+
+    const last = messages[messages.length - 1];
+    if (!last) return;
+    const newest = last.date;
+    const cursor = fxCursorRef.current;
+
+    if (cursor == null) {
+      fxCursorRef.current = newest;
+      return;
+    }
+    if (newest <= cursor) return;
+    fxCursorRef.current = newest;
+
+    if (reduceMotion || !effectsEnabled) return;
+
+    const fresh = messages.filter(
+      m =>
+        m.date > cursor && m.type === 'inbox' && !parseReaction(m.body),
+    );
+    for (const m of fresh) {
+      const fx = detectEffectForText(m.body);
+      if (fx === 'confetti' || fx === 'balloons' || fx === 'fireworks') {
+        setScreenFx({ kind: fx, key: Date.now() });
+        break;
+      }
+    }
+  }, [messages, reduceMotion, effectsEnabled]);
+
+  // Retire les messages optimistes dès que l'historique les confirme, pour
+  // éviter qu'une bulle « provisoire » reste affichée indéfiniment.
+  useEffect(() => {
+    setOutgoing(prev => {
+      if (prev.length === 0) return prev;
+
+      const confirmed = (optimistic: SmsMessage) =>
+        messages.some(
+          real =>
+            real.type === optimistic.type &&
+            real.body === optimistic.body &&
+            Math.abs(real.date - optimistic.date) < PENDING_WINDOW_MS,
+        );
+
+      const next = prev.filter(message => !confirmed(message));
+
+      return next.length === prev.length ? prev : next;
+    });
+  }, [messages]);
+
+  const onScroll = (
+    event: NativeSyntheticEvent<NativeScrollEvent>,
+  ) => {
+    pinned.current = event.nativeEvent.contentOffset.y < 80;
+  };
+
+  const call = () => {
+    // Nettoie l'adresse : les espaces/tirets empêchent `tel:` d'aboutir
+    // sur certains appareils, ce qui donne l'impression d'un bouton mort.
+    const number = address.replace(/[^\d+]/g, '');
+
+    if (!number) {
+      setError('Numéro indisponible pour cet appel.');
+      return;
+    }
+
+    Linking.openURL(`tel:${number}`).catch(() => {
+      setError("L'appel n'a pas pu être lancé.");
+    });
+  };
+
+  const toggleAttach = () => {
+    setAttachOpen(open => {
+      if (!open) Keyboard.dismiss();
+      return !open;
+    });
+  };
+
+  const copyNumber = () => {
+    copyTextToClipboard(address).catch(() => {});
+    setAttachOpen(false);
+  };
+
+  const pickBubbleColor = (color: string | null) => {
+    setBubbleColor(color);
+    saveThreadColor(
+      threadStorageKey(threadId, address),
+      color ?? '',
+    ).catch(() => {});
+  };
+
+  const quickReply = (text: string) => {
+    send(undefined, text);
+  };
+
+  // Réaction : badge local immédiat, puis SMS de réaction au correspondant
+  // (format reconnu par Meely à la réception, voir utils/reactions).
+  const handleReact = useCallback(
+    (message: SmsMessage, key: ReactionKey | null) => {
+      const id = message.id;
+      setPendingReactions(prev => ({ ...prev, [id]: key }));
+
+      sendSms(address, formatReaction(key, message.body)).catch(() => {
+        setPendingReactions(prev => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+        setError("La réaction n'a pas pu être envoyée.");
+      });
+    },
+    [address],
+  );
+
+  const renderItem = useCallback(
+    ({ item }: { item: ConversationItem }) =>
+      item.kind === 'day' ? (
+        <View style={styles.dayRow}>
+          <Text
+            style={[
+              styles.day,
+              {
+                backgroundColor: withAlpha(c.surfaceAlt, 0.7),
+                color: c.muted,
+              },
+            ]}
+          >
+            {formatDaySeparator(item.date)} à {formatTime(item.date)}
+          </Text>
+        </View>
+      ) : (
+        <MessageBubble
+          message={item.message}
+          first={item.first}
+          last={item.last}
+          fresh={item.message.id < 0}
+          statusAnchor={item.statusAnchor}
+          outColor={bubbleColor ?? undefined}
+          textScale={textScale}
+          reaction={
+            item.message.id in pendingReactions
+              ? pendingReactions[item.message.id]
+              : (reactionsById.get(item.message.id) ?? null)
+          }
+          onReact={key => handleReact(item.message, key)}
+        />
+      ),
+    [c, reactionsById, pendingReactions, handleReact, bubbleColor, textScale],
+  );
+
+  const suggestions = cloudSuggestions ?? localSuggestions;
+  const hasProvider = aiApiKey !== '' || hasEnvAiKey;
+
+  return (
+    <Animated.View
+      style={[
+        styles.root,
+        {
+          backgroundColor: bgColor ?? c.bg,
+          paddingBottom: keyboard.height,
+        },
+      ]}
+    >
+      {/* Conversation : les messages passent derrière le header */}
+      <View style={styles.body}>
+        {items.length === 0 ? (
+          loaded ? (
+            <EmptyState
+              icon={<MessageSquare size={30} color={c.muted} />}
+              title="Pas encore de message"
+              subtitle="Écris le premier message de cette conversation."
+            />
+          ) : (
+            <View style={styles.loading}>
+              <ActivityIndicator color={c.muted} />
+            </View>
+          )
+        ) : (
+          <FlatList
+            ref={listRef}
+            inverted
+            data={items}
+            keyExtractor={item => item.key}
+            renderItem={renderItem}
+            initialNumToRender={15}
+            maxToRenderPerBatch={15}
+            windowSize={7}
+            contentContainerStyle={[
+              styles.listContent,
+              {
+                paddingTop: 88 + insets.bottom,
+              },
+            ]}
+            onScroll={onScroll}
+            scrollEventThrottle={100}
+            onContentSizeChange={() => {
+              if (pinned.current) {
+                listRef.current?.scrollToOffset({
+                  offset: 0,
+                  animated: false,
+                });
+              }
+            }}
+            onEndReached={loadOlder}
+            onEndReachedThreshold={0.3}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          />
+        )}
+
+        {/* Composer */}
+        <Animated.View style={styles.composerContainer}>
+          {/* Réponses suggérées (locales, ou IA si clé configurée) */}
+          {localSuggestions.length > 0 &&
+          draft.trim() === '' &&
+          !attachOpen &&
+          !effectOpen ? (
+            <View style={styles.suggestRow}>
+              {hasProvider ? (
+                <Pressable
+                  onPress={forceCloudSuggestions}
+                  disabled={aiLoading}
+                  accessibilityLabel="Générer des suggestions avec l’IA"
+                  style={[
+                    styles.suggestSparkle,
+                    { backgroundColor: c.surfaceAlt },
+                  ]}
+                >
+                  {aiLoading ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={c.accent}
+                    />
+                  ) : (
+                    <Sparkles size={14} color={c.accent} />
+                  )}
+                </Pressable>
+              ) : null}
+              {showSuggestions || !hasProvider
+                ? suggestions.map(text => (
+                <Pressable
+                  key={text}
+                  onPress={() => send(undefined, text)}
+                  accessibilityLabel={`Répondre « ${text} »`}
+                  style={[
+                    styles.suggestChip,
+                    { backgroundColor: c.surfaceAlt },
+                  ]}
+                >
+                  <Text
+                    style={[styles.suggestText, { color: c.text }]}
+                  >
+                    {text}
+                  </Text>
+                </Pressable>
+              ))
+                : null}
+            </View>
+          ) : null}
+
+          {/* Sélecteur d'effet (appui long sur Envoyer) */}
+          {effectOpen ? (
+            <View
+              style={[
+                styles.effectBar,
+                { backgroundColor: c.bg, borderTopColor: c.outline },
+              ]}
+            >
+              <View style={styles.effectHeader}>
+                <Text style={[styles.effectTitle, { color: c.muted }]}>
+                  Effet d'envoi
+                </Text>
+                <Pressable
+                  onPress={() => setEffectOpen(false)}
+                  accessibilityLabel="Fermer les effets"
+                  hitSlop={8}
+                >
+                  <X size={16} color={c.muted} />
+                </Pressable>
+              </View>
+              <View style={styles.effectRow}>
+                <Pressable
+                  onPress={() => send('slam')}
+                  accessibilityLabel="Effet Slam"
+                  style={[
+                    styles.effectPill,
+                    { backgroundColor: c.surfaceAlt },
+                  ]}
+                >
+                  <Text
+                    style={[styles.effectPillText, { color: c.text }]}
+                  >
+                    Slam
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => send('gentle')}
+                  accessibilityLabel="Effet Doux"
+                  style={[
+                    styles.effectPill,
+                    { backgroundColor: c.surfaceAlt },
+                  ]}
+                >
+                  <Text
+                    style={[styles.effectPillText, { color: c.text }]}
+                  >
+                    Doux
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => send('confetti')}
+                  accessibilityLabel="Effet Confettis"
+                  style={[
+                    styles.effectPill,
+                    { backgroundColor: c.surfaceAlt },
+                  ]}
+                >
+                  <Text
+                    style={[styles.effectPillText, { color: c.text }]}
+                  >
+                    Confettis
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => send('balloons')}
+                  accessibilityLabel="Effet Ballons"
+                  style={[
+                    styles.effectPill,
+                    { backgroundColor: c.surfaceAlt },
+                  ]}
+                >
+                  <Text
+                    style={[styles.effectPillText, { color: c.text }]}
+                  >
+                    Ballons
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => send('fireworks')}
+                  accessibilityLabel="Effet Feux d'artifice"
+                  style={[
+                    styles.effectPill,
+                    { backgroundColor: c.surfaceAlt },
+                  ]}
+                >
+                  <Text
+                    style={[styles.effectPillText, { color: c.text }]}
+                  >
+                    Feux d'artifice
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+
+          <Composer
+            value={draft}
+            onChangeText={setDraft}
+            onSend={send}
+            sending={sending}
+            keyboardOpen={keyboard.visible}
+            attachOpen={attachOpen}
+            onToggleAttach={toggleAttach}
+            onCall={() => {
+              setAttachOpen(false);
+              call();
+            }}
+            onCopyNumber={copyNumber}
+            onQuickReply={quickReply}
+            bubbleColor={bubbleColor}
+            onPickBubbleColor={pickBubbleColor}
+            onLongPressSend={() => {
+              setAttachOpen(false);
+              setEffectOpen(true);
+            }}
+            onFocus={() => setAttachOpen(false)}
+          />
+        </Animated.View>
+      </View>
+
+      {screenFx && !reduceMotion ? (
+        screenFx.kind === 'confetti' ? (
+          <ConfettiBurst
+            key={screenFx.key}
+            onDone={() => setScreenFx(null)}
+          />
+        ) : screenFx.kind === 'balloons' ? (
+          <BalloonsBurst
+            key={screenFx.key}
+            onDone={() => setScreenFx(null)}
+          />
+        ) : (
+          <FireworksBurst
+            key={screenFx.key}
+            onDone={() => setScreenFx(null)}
+          />
+        )
+      ) : null}
+
+      {/* HEADER LIQUID GLASS */}
+      <View
+        pointerEvents="box-none"
+        style={[
+          styles.header,
+          {
+            paddingTop: insets.top + 5,
+            borderBottomColor: withAlpha(c.outline, 0.2),
+          },
+        ]}
+      >
+        {/* Verre dépoli natif */}
+        <BlurView
+          pointerEvents="none"
+          style={StyleSheet.absoluteFill}
+          blurType={c.bg === '#000000' ? 'dark' : 'light'}
+          blurAmount={22}
+          reducedTransparencyFallbackColor={c.bg}
+          overlayColor={withAlpha(c.bg, 0.22)}
+        />
+
+        {/* Reflet et légère teinte */}
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              backgroundColor: withAlpha(c.surface, 0.12),
+            },
+          ]}
+        />
+
+        {/* Retour */}
+        <View
+          style={[
+            styles.headerSide,
+            styles.headerControl,
+            {
+              backgroundColor: withAlpha(c.surface, 0.55),
+              borderColor: withAlpha(c.outline, 0.3),
+            },
+          ]}
+        >
+          <IconButton label="Retour" onPress={onBack}>
+            <ChevronLeft size={27} color={c.accent} />
+          </IconButton>
+        </View>
+
+        {/* Contact : taper le nom lance l'appel */}
+        <View style={styles.headerCenter}>
+          <PressableScale
+            onPress={onOpenSettings}
+            accessibilityLabel={`Détails de ${name}`}
+            style={styles.headerCenterInner}
+          >
+            <View style={styles.headerAvatar}>
+              <Avatar name={name} address={address} size={36} />
+            </View>
+
+            <View
+              style={[
+                styles.headerNameRow,
+                {
+                  backgroundColor: withAlpha(c.surface, 0.65),
+                  borderColor: withAlpha(c.outline, 0.25),
+                },
+              ]}
+            >
+              <Text
+                style={[styles.name, { color: c.text }]}
+                numberOfLines={1}
+              >
+                {name}
+              </Text>
+
+              <ChevronRight size={13} color={c.muted} />
+            </View>
+          </PressableScale>
+        </View>
+
+        {/* Appel */}
+        <View
+          style={[
+            styles.headerSide,
+            styles.headerControl,
+            {
+              backgroundColor: withAlpha(c.surface, 0.55),
+              borderColor: withAlpha(c.outline, 0.3),
+            },
+          ]}
+        >
+          <IconButton label="Appeler" onPress={call}>
+            <Phone size={19} color={c.accent} />
+          </IconButton>
+        </View>
+      </View>
+
+      {/* Erreur : pilule flottante sous le header */}
+      {error ? (
+        <View
+          pointerEvents="none"
+          style={[styles.errorWrap, { top: insets.top + 92 }]}
+        >
+          <Text
+            style={[
+              styles.errorPill,
+              {
+                color: c.danger,
+                backgroundColor: withAlpha(c.danger, 0.14),
+                borderColor: withAlpha(c.danger, 0.35),
+              },
+            ]}
+          >
+            {error}
+          </Text>
+        </View>
+      ) : null}
+    </Animated.View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+
+  body: {
+    flex: 1,
+  },
+
+  loading: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  header: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingBottom: 9,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+    zIndex: 20,
+    elevation: 20,
+  },
+
+  headerSide: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    // Au-dessus du BlurView et du reflet (frères en absoluteFill).
+    zIndex: 1,
+  },
+
+  headerControl: {
+    borderRadius: 24,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+
+  headerCenter: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    zIndex: 1,
+  },
+
+  headerCenterInner: {
+    alignItems: 'center',
+  },
+
+  headerAvatar: {
+    marginBottom: 4,
+  },
+
+  headerNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    maxWidth: 230,
+  },
+
+  name: {
+    fontSize: 14,
+    fontWeight: '600',
+    letterSpacing: -0.2,
+    maxWidth: 200,
+  },
+
+  headerSub: {
+    fontSize: 11,
+    fontWeight: '400',
+  },
+
+  listContent: {
+    paddingBottom: 12,
+  },
+
+  composerContainer: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+
+  suggestRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingBottom: 8,
+  },
+
+  suggestSparkle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  suggestChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+
+  suggestText: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+
+  effectBar: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+
+  effectHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+
+  effectTitle: {
+    fontSize: 12,
+    fontWeight: '600',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+  },
+
+  effectRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginTop: 10,
+  },
+
+  effectPill: {
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 999,
+  },
+
+  effectPillText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+
+  dayRow: {
+    alignItems: 'center',
+    marginVertical: 12,
+  },
+
+  day: {
+    fontSize: 11,
+    fontWeight: '500',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+
+  errorWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 30,
+    elevation: 30,
+  },
+
+  errorPill: {
+    fontSize: 13,
+    fontWeight: '600',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+});
