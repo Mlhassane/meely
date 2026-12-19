@@ -5,7 +5,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import Animated from 'react-native-reanimated';
+import Animated, { type AnimatedStyle } from 'react-native-reanimated';
 import { usePressScale } from '../hooks/usePressScale';
 
 interface Props {
@@ -20,8 +20,8 @@ interface Props {
   pressRetentionOffset?: PressableProps['pressRetentionOffset'];
   /** Style du conteneur pressable (position absolue, marges…). */
   containerStyle?: StyleProp<ViewStyle>;
-  /** Style animé du contenu (le rebond d'appui s'applique ici). */
-  style?: StyleProp<ViewStyle>;
+  /** Style du contenu (le rebond d'appui s'applique ici). */
+  style?: StyleProp<ViewStyle | AnimatedStyle<ViewStyle>>;
   scaleTo?: number;
   children: ReactNode;
 }

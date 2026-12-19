@@ -7,10 +7,12 @@ Une app SMS simple et chaleureuse, pensée pour remplacer Google Messages **sur 
 
 ## Fonctionnalités
 
-- Boîte de réception (tous / non lus / archivés), appui long : archiver, bloquer, marquer lu
+- Boîte de réception épurée; appui long : épingler ou bloquer un numéro
 - Conversations avec bulles, séparateurs par jour et composeur d'envoi
 - Recherche plein texte dans tous les messages
 - Notifications des SMS reçus (avec ouverture directe de la conversation)
+- Son discret d’envoi Android, désactivable dans les réglages
+- Animations légères des nouvelles bulles, compatibles avec « Réduire les animations »
 - Blocage de numéros (les SMS bloqués ne notifient plus)
 - Thème clair / sombre / système
 - Peut devenir **l'app SMS par défaut** d'Android (rôle SMS)
@@ -72,4 +74,4 @@ cd android && ./gradlew :app:assembleDebug
 - Conversations groupées par numéro : les MMS de groupe ne sont pas reconstitués.
 - Pas de RCS (le protocole des « bulles de chat » de Google Messages).
 - iOS : interface de démonstration uniquement.
-# meely
+- Suggestions IA : clé utilisateur chiffrée dans le Keystore Android; sur iOS démo, elle reste dans le stockage local de l’app.

@@ -22,7 +22,8 @@ function findButton(renderer: Renderer, label: string) {
     .findAll(
       node =>
         typeof node.props?.onPress === 'function' &&
-        node.props?.accessibilityLabel === label,
+        typeof node.props?.accessibilityLabel === 'string' &&
+        node.props.accessibilityLabel.startsWith(label),
     )
     .at(0);
 }

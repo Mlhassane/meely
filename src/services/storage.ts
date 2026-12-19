@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { NativeModules, Platform } from 'react-native';
 import type { Conversation, ThemeMode } from '../types';
 import { normalizeAddress } from '../utils/phone';
 
@@ -60,9 +61,7 @@ export async function savePersistedConversations(
 
 /** Clé de stockage stable d'un fil (id natif, sinon adresse normalisée). */
 export function threadStorageKey(threadId: number, address: string): string {
-  return threadId >= 0
-    ? `t${threadId}`
-    : `a${normalizeAddress(address)}`;
+  return threadId >= 0 ? `t${threadId}` : `a${normalizeAddress(address)}`;
 }
 
 const DRAFT_PREFIX = 'meely.draft.';
@@ -171,6 +170,23 @@ export function saveThreadBg(key: string, bg: string): Promise<void> {
 /* ------------------------------------------------------------------ */
 
 const EFFECTS_KEY = 'meely.effects.v1';
+const SEND_SOUND_KEY = 'meely.sendSound.v1';
+
+export async function loadSendSoundEnabled(): Promise<boolean> {
+  try {
+    return (await AsyncStorage.getItem(SEND_SOUND_KEY)) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export async function saveSendSoundEnabled(enabled: boolean): Promise<void> {
+  try {
+    await AsyncStorage.setItem(SEND_SOUND_KEY, enabled ? '1' : '0');
+  } catch {
+    /* Best effort. */
+  }
+}
 
 /** Effets plein écran automatiques activés ? (défaut : oui). */
 export async function loadEffectsEnabled(): Promise<boolean> {
@@ -198,6 +214,22 @@ const AI_KEY = 'meely.aiKey.v1';
 
 /** Clé API configurée par l'utilisateur, ou chaîne vide. */
 export async function loadAiApiKey(): Promise<string> {
+  if (Platform.OS === 'android' && NativeModules.MeelySms?.getAiApiKey) {
+    try {
+      const secured = await NativeModules.MeelySms.getAiApiKey();
+      if (secured) return secured;
+      // One-time migration from older releases that kept this value in plain
+      // AsyncStorage. It is removed only after secure storage accepts it.
+      const legacy = (await AsyncStorage.getItem(AI_KEY)) ?? '';
+      if (legacy) {
+        await NativeModules.MeelySms.saveAiApiKey(legacy);
+        await AsyncStorage.removeItem(AI_KEY);
+      }
+      return legacy;
+    } catch {
+      return '';
+    }
+  }
   try {
     return (await AsyncStorage.getItem(AI_KEY)) ?? '';
   } catch {
@@ -207,6 +239,11 @@ export async function loadAiApiKey(): Promise<string> {
 
 /** Sauvegarde la clé API (vide = suppression). */
 export async function saveAiApiKey(key: string): Promise<void> {
+  if (Platform.OS === 'android' && NativeModules.MeelySms?.saveAiApiKey) {
+    await NativeModules.MeelySms.saveAiApiKey(key);
+    await AsyncStorage.removeItem(AI_KEY).catch(() => {});
+    return;
+  }
   try {
     if (key) await AsyncStorage.setItem(AI_KEY, key);
     else await AsyncStorage.removeItem(AI_KEY);

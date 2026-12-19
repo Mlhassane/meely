@@ -3,33 +3,33 @@ import { createContext, useContext } from 'react';
 
 export const LIGHT = {
   // Backgrounds
-  bg: '#F2F2F7',
-  surface: '#FFFFFF',
-  surfaceAlt: '#E5E5EA',
+  bg: '#F5F0EB',
+  surface: '#FFFCFA',
+  surfaceAlt: '#EEE5DE',
 
   // Text
-  text: '#000000',
-  muted: '#8E8E93',
-  ink: '#3C3C43',
+  text: '#29231F',
+  muted: '#81766F',
+  ink: '#51453F',
 
   // Apple System Blue
-  accent: '#007AFF',
+  accent: '#80634F',
   accentInk: '#FFFFFF',
-  accentSoft: '#DCEBFF',
+  accentSoft: '#E9DDD3',
 
   // Status
-  danger: '#FF3B30',
-  dangerSoft: '#FFE5E3',
-  success: '#34C759',
-  warning: '#FF9500',
+  danger: '#B94D42',
+  dangerSoft: '#F6E2DC',
+  success: '#6D7965',
+  warning: '#B77A43',
 
   // Borders
-  outline: '#C6C6C8',
+  outline: '#E6DCD4',
 
   // Message bubbles
-  bubbleIn: '#E5E5EA',
-  bubbleOut: '#007AFF',
-  bubbleInText: '#000000',
+  bubbleIn: '#EEE9E4',
+  bubbleOut: '#80634F',
+  bubbleInText: '#29231F',
   bubbleOutText: '#FFFFFF',
 
   // Overlay and shadows
@@ -39,32 +39,32 @@ export const LIGHT = {
 
 export const DARK = {
   // Backgrounds
-  bg: '#000000',
-  surface: '#1C1C1E',
-  surfaceAlt: '#2C2C2E',
+  bg: '#171411',
+  surface: '#211B17',
+  surfaceAlt: '#302720',
 
   // Text
-  text: '#FFFFFF',
-  muted: '#8E8E93',
-  ink: '#EBEBF5',
+  text: '#F5EFE9',
+  muted: '#B4A69B',
+  ink: '#E6D9CF',
 
   // Apple System Blue
-  accent: '#0A84FF',
-  accentInk: '#FFFFFF',
-  accentSoft: '#172D45',
+  accent: '#D1B49E',
+  accentInk: '#2A211B',
+  accentSoft: '#3D2E24',
 
   // Status
-  danger: '#FF453A',
-  dangerSoft: '#40201E',
-  success: '#30D158',
-  warning: '#FF9F0A',
+  danger: '#FF8D7C',
+  dangerSoft: '#45251F',
+  success: '#A6B193',
+  warning: '#E6AC70',
 
   // Borders
-  outline: '#38383A',
+  outline: '#3D332D',
 
   // Message bubbles
-  bubbleIn: '#262628',
-  bubbleOut: '#0A84FF',
+  bubbleIn: '#302720',
+  bubbleOut: '#8E6D56',
   bubbleInText: '#FFFFFF',
   bubbleOutText: '#FFFFFF',
 

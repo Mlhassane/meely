@@ -44,7 +44,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   initials: {
-    color: '#20180D',
+    color: '#342B25',
     fontWeight: '600',
     letterSpacing: -0.5,
     textAlign: 'center',

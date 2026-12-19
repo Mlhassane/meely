@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
-import { Animated, Keyboard, Platform } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Keyboard, Platform } from 'react-native';
+import { useSharedValue } from 'react-native-reanimated';
 
 /**
  * `endCoordinates.height` exclut parfois la barre de navigation (gestes) sur
@@ -14,7 +15,7 @@ const KEYBOARD_CLEARANCE = 16;
  * on compense nous-mêmes la hauteur du clavier.
  */
 export function useKeyboardHeight() {
-  const height = useRef(new Animated.Value(0)).current;
+  const height = useSharedValue(0);
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -29,11 +30,11 @@ export function useKeyboardHeight() {
       // `keyboardDidShow` arrive quand le clavier système est DÉJÀ levé.
       // Animer ensuite le padding en JS faisait courir le composer après
       // le clavier pendant 180 ms — d'où l'impression de retard.
-      height.setValue(event.endCoordinates.height + KEYBOARD_CLEARANCE);
+      height.value = event.endCoordinates.height + KEYBOARD_CLEARANCE;
     });
     const hide = Keyboard.addListener(hideEvent, () => {
       setVisible(false);
-      height.setValue(0);
+      height.value = 0;
     });
 
     return () => {

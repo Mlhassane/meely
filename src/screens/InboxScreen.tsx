@@ -10,10 +10,7 @@ import {
 } from 'react';
 import {
   ActivityIndicator,
-  Animated,
   AppState,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
   Platform,
   Pressable,
   RefreshControl,
@@ -21,11 +18,18 @@ import {
   Text,
   View,
 } from 'react-native';
+import Animated, {
+  Extrapolation,
+  interpolate,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import {
-  Archive,
-  ArchiveRestore,
   Ban,
-  CheckCheck,
   Pin,
   PinOff,
   Inbox,
@@ -47,11 +51,9 @@ import {
   hydrateConversations,
   isDefaultSmsApp,
   loadConversations,
-  markRead,
   onSmsReceived,
   requestDefaultSmsRole,
   requestSmsPermissions,
-  setArchived,
   setBlocked,
   setPinned,
   smsSupported,
@@ -91,33 +93,29 @@ function Reveal({
   distance?: number;
 }) {
   const reduce = useReduceMotion();
-  const p = useRef(new Animated.Value(reduce ? 1 : 0)).current;
+  const p = useSharedValue(reduce ? 1 : 0);
 
   useEffect(() => {
     if (reduce) return;
 
-    Animated.spring(p, {
-      toValue: 1,
-      useNativeDriver: true,
+    p.value = withSpring(1, {
       damping: 18,
       stiffness: 220,
       mass: 0.9,
-    }).start();
+    });
   }, [p, reduce]);
 
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: p.value,
+    transform: [
+      {
+        translateY: interpolate(p.value, [0, 1], [-distance, 0]),
+      },
+    ],
+  }));
+
   return (
-    <Animated.View
-      style={{
-        opacity: p,
-        transform: [
-          {
-            translateY: p.interpolate({
-              inputRange: [0, 1],
-              outputRange: [-distance, 0],
-            }),
-          },
-        ],
-      }}>
+    <Animated.View style={animatedStyle}>
       {children}
     </Animated.View>
   );
@@ -132,33 +130,28 @@ const RowEntrance = memo(function RowEntranceContent({
 }) {
   const reduce = useReduceMotion();
   const skip = reduce || index >= STAGGER_COUNT;
-  const p = useRef(new Animated.Value(skip ? 1 : 0)).current;
+  const p = useSharedValue(skip ? 1 : 0);
 
   useEffect(() => {
     if (skip) return;
 
-    Animated.timing(p, {
-      toValue: 1,
-      duration: 340,
-      delay: index * 40,
-      easing: EASE.out,
-      useNativeDriver: true,
-    }).start();
+    p.value = withDelay(
+      index * 40,
+      withTiming(1, { duration: 340, easing: EASE.out }),
+    );
   }, [p, skip, index]);
 
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: p.value,
+    transform: [
+      {
+        translateY: interpolate(p.value, [0, 1], [14, 0]),
+      },
+    ],
+  }));
+
   return (
-    <Animated.View
-      style={{
-        opacity: p,
-        transform: [
-          {
-            translateY: p.interpolate({
-              inputRange: [0, 1],
-              outputRange: [14, 0],
-            }),
-          },
-        ],
-      }}>
+    <Animated.View style={animatedStyle}>
       {children}
     </Animated.View>
   );
@@ -194,65 +187,53 @@ export function InboxScreen({
   const [composeOpen, setComposeOpen] = useState(false);
 
   // Animations
-  const scrollY = useRef(new Animated.Value(0)).current;
-  const lastY = useRef(0);
-  const fabIn = useRef(new Animated.Value(reduce ? 1 : 0)).current;
-  const fabHide = useRef(new Animated.Value(0)).current;
-  const fabHidden = useRef(false);
+  const scrollY = useSharedValue(0);
+  const lastY = useSharedValue(0);
+  const fabIn = useSharedValue(reduce ? 1 : 0);
+  const fabHide = useSharedValue(0);
+  const fabHidden = useSharedValue(false);
   const lastRefresh = useRef(0);
 
   useEffect(() => {
     if (reduce) return;
 
-    Animated.spring(fabIn, {
-      toValue: 1,
-      delay: 250,
-      useNativeDriver: true,
-      damping: 12,
-      stiffness: 200,
-      mass: 0.9,
-    }).start();
+    fabIn.value = withDelay(
+      250,
+      withSpring(1, {
+        damping: 12,
+        stiffness: 200,
+        mass: 0.9,
+      }),
+    );
   }, [fabIn, reduce]);
 
-  const setFabHidden = useCallback(
-    (hidden: boolean) => {
-      if (fabHidden.current === hidden) return;
+  // Suivi du scroll sur le thread UI : le FAB se masque en descendant,
+  // réapparaît en haut de liste ou dès qu'on remonte.
+  const onScroll = useAnimatedScrollHandler({
+    onScroll: event => {
+      const y = event.contentOffset.y;
+      const dy = y - lastY.value;
 
-      fabHidden.current = hidden;
+      scrollY.value = y;
+      lastY.value = y;
 
-      Animated.spring(fabHide, {
-        toValue: hidden ? 1 : 0,
-        useNativeDriver: true,
-        damping: 20,
-        stiffness: 260,
-        mass: 0.8,
-      }).start();
+      if ((y <= 0 || dy < -6) && fabHidden.value) {
+        fabHidden.value = false;
+        fabHide.value = withSpring(0, {
+          damping: 20,
+          stiffness: 260,
+          mass: 0.8,
+        });
+      } else if (dy > 8 && y > 80 && !fabHidden.value) {
+        fabHidden.value = true;
+        fabHide.value = withSpring(1, {
+          damping: 20,
+          stiffness: 260,
+          mass: 0.8,
+        });
+      }
     },
-    [fabHide],
-  );
-
-  const onScroll = useMemo(
-    () =>
-      Animated.event(
-        [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-        {
-          useNativeDriver: true,
-          listener: (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-            const y = e.nativeEvent.contentOffset.y;
-            const dy = y - lastY.current;
-
-            lastY.current = y;
-
-            if (y <= 0 || dy < -6) {
-              setFabHidden(false);
-            } else if (dy > 8 && y > 80) {
-              setFabHidden(true);
-            }
-          },
-        },
-      ),
-    [scrollY, setFabHidden],
-  );
+  });
 
   // Données
   const refresh = useCallback(async () => {
@@ -311,8 +292,7 @@ export function InboxScreen({
     };
   }, [refresh]);
 
-  // Retour sur la liste (l'écran reste monté) : synchronisation immédiate
-  // depuis le cache (badges déjà à jour après lecture d'un fil), puis
+  // Retour sur la liste : synchronisation immédiate depuis le cache, puis
   // rafraîchissement natif seulement si le dernier scan date un peu.
   useEffect(() => {
     if (!refreshTick) return;
@@ -330,13 +310,9 @@ export function InboxScreen({
     setRefreshing(false);
   }, [refresh]);
 
-  // Conversations actives uniquement.
-  // Les conversations archivées restent conservées.
+  // Les conversations bloquées restent masquées de la boîte de réception.
   const visible = useMemo(
-    () =>
-      conversations.filter(
-        conv => !conv.blocked && !conv.archived,
-      ),
+    () => conversations.filter(conv => !conv.blocked && !conv.archived),
     [conversations],
   );
  
@@ -367,14 +343,6 @@ export function InboxScreen({
             ),
         },
         {
-          label: selected.archived ? 'Désarchiver' : 'Archiver',
-          icon: selected.archived ? ArchiveRestore : Archive,
-          onPress: () =>
-            runAction(() =>
-              setArchived(selected.threadId, !selected.archived),
-            ),
-        },
-        {
           label: selected.blocked ? 'Débloquer' : 'Bloquer',
           icon: Ban,
           destructive: !selected.blocked,
@@ -382,11 +350,6 @@ export function InboxScreen({
             runAction(() =>
               setBlocked(selected.address, !selected.blocked),
             ),
-        },
-        {
-          label: 'Marquer comme lu',
-          icon: CheckCheck,
-          onPress: () => runAction(() => markRead(selected.threadId)),
         },
       ]
     : [];
@@ -454,28 +417,36 @@ export function InboxScreen({
   );
 
   // Animations dérivées
- 
-  const dividerOpacity = scrollY.interpolate({
-    inputRange: [0, 24],
-    outputRange: [0, 1],
-    extrapolate: 'clamp',
-  });
+  const dividerStyle = useAnimatedStyle(() => ({
+    opacity:
+      interpolate(
+        scrollY.value,
+        [0, 24],
+        [0, 1],
+        Extrapolation.CLAMP,
+      ) * 0.7,
+  }));
 
-  const fabTranslateY = fabHide.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, 120 + insets.bottom],
-  });
-
-  const fabScale = fabIn.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.4, 1],
-  });
-
-  const fabOpacity = fabIn.interpolate({
-    inputRange: [0, 0.4],
-    outputRange: [0, 1],
-    extrapolate: 'clamp',
-  });
+  const fabStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(
+      fabIn.value,
+      [0, 0.4],
+      [0, 1],
+      Extrapolation.CLAMP,
+    ),
+    transform: [
+      {
+        translateY: interpolate(
+          fabHide.value,
+          [0, 1],
+          [0, 120 + insets.bottom],
+        ),
+      },
+      {
+        scale: interpolate(fabIn.value, [0, 1], [0.4, 1]),
+      },
+    ],
+  }));
 
   return (
     <View style={[styles.root, { backgroundColor: c.bg }]}>
@@ -487,19 +458,21 @@ export function InboxScreen({
             { paddingTop: insets.top + 8 },
           ]}>
           <View style={styles.headerText}>
-            <Text style={[styles.title, { color: c.text }]}>
-              Messages
-            </Text>
+            <Text style={[styles.title, { color: c.text }]}>Messages</Text>
           </View>
 
           <View style={styles.headerActions}>
-            <IconButton label="Rechercher" onPress={onOpenSearch}>
-              <Search size={21} color={c.text} />
-            </IconButton>
+            <View style={[styles.headerIcon, { backgroundColor: c.surface, borderColor: c.outline }]}>
+              <IconButton label="Rechercher" onPress={onOpenSearch}>
+                <Search size={20} color={c.text} />
+              </IconButton>
+            </View>
 
-            <IconButton label="Réglages" onPress={onOpenSettings}>
-              <Settings size={21} color={c.text} />
-            </IconButton>
+            <View style={[styles.headerIcon, { backgroundColor: c.surface, borderColor: c.outline }]}>
+              <IconButton label="Réglages" onPress={onOpenSettings}>
+                <Settings size={20} color={c.text} />
+              </IconButton>
+            </View>
           </View>
         </View>
       </View>
@@ -512,7 +485,7 @@ export function InboxScreen({
               styles.banner,
               { backgroundColor: c.accentSoft },
             ]}>
-            <Text style={[styles.bannerText, { color: c.accentInk }]}>
+            <Text style={[styles.bannerText, { color: c.text }]}>
               {banner.text}
             </Text>
 
@@ -545,10 +518,8 @@ export function InboxScreen({
         pointerEvents="none"
         style={[
           styles.divider,
-          {
-            backgroundColor: c.outline,
-            opacity: Animated.multiply(dividerOpacity, 0.7),
-          },
+          dividerStyle,
+          { backgroundColor: c.outline },
         ]}
       />
 
@@ -609,14 +580,8 @@ export function InboxScreen({
         pointerEvents="box-none"
         style={[
           styles.fabHost,
-          {
-            bottom: insets.bottom + 20,
-            opacity: fabOpacity,
-            transform: [
-              { translateY: fabTranslateY },
-              { scale: fabScale },
-            ],
-          },
+          fabStyle,
+          { bottom: insets.bottom + 20 },
         ]}>
         <PressableScale
           onPress={() => setComposeOpen(true)}
@@ -675,6 +640,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 20,
     paddingBottom: 14,
+    paddingTop: 4,
     gap: 8,
   },
 
@@ -685,33 +651,24 @@ const styles = StyleSheet.create({
   },
 
   title: {
-    fontSize: 34,
-    fontWeight: '700',
-    letterSpacing: -1.25,
-  },
-
-  subtitle: {
-    fontSize: 13,
-    fontWeight: '400',
-    letterSpacing: -0.1,
-  },
-
-  subtitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-
-  subtitleDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
+    fontSize: 32,
+    fontWeight: '800',
+    letterSpacing: -1.1,
   },
 
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
+    gap: 8,
+  },
+
+  headerIcon: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 17,
   },
 
   banner: {
@@ -761,7 +718,7 @@ const styles = StyleSheet.create({
   listContent: {
     flexGrow: 1,
     paddingTop: 2,
-    paddingBottom: 112,
+    paddingBottom: 118,
   },
 
   loadingWrap: {
@@ -792,9 +749,9 @@ const styles = StyleSheet.create({
     borderRadius: 27,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 2,
-    shadowOpacity: 0.12,
-    shadowRadius: 5,
-    shadowOffset: { width: 0, height: 2 },
+    elevation: 3,
+    shadowOpacity: 0.16,
+    shadowRadius: 7,
+    shadowOffset: { width: 0, height: 3 },
   },
 });

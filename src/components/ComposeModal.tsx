@@ -1,7 +1,6 @@
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  Animated,
   Modal,
   Pressable,
   StyleSheet,
@@ -9,6 +8,14 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import Animated, {
+  interpolate,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { useReduceMotion } from '../hooks/useReduceMotion';
 import { DURATION, EASE, SPRING } from '../utils/motion';
 import { RADIUS, useTheme } from '../theme';
@@ -30,7 +37,7 @@ export function ComposeModal({
 
   const [rendered, setRendered] = useState(false);
   const [address, setAddress] = useState('');
-  const progress = useRef(new Animated.Value(0)).current;
+  const progress = useSharedValue(0);
 
   useEffect(() => {
     if (visible) {
@@ -38,43 +45,44 @@ export function ComposeModal({
       setRendered(true);
 
       if (reduce) {
-        progress.setValue(1);
+        progress.value = 1;
         return;
       }
 
-      Animated.spring(progress, {
-        toValue: 1,
-        useNativeDriver: true,
-        ...SPRING,
-      }).start();
+      progress.value = withSpring(1, SPRING);
     } else {
       if (reduce) {
-        progress.setValue(0);
+        progress.value = 0;
         setRendered(false);
         return;
       }
 
-      Animated.timing(progress, {
-        toValue: 0,
-        duration: DURATION.fast,
-        easing: EASE.inOut,
-        useNativeDriver: true,
-      }).start(({ finished }) => {
-        if (finished) setRendered(false);
-      });
+      progress.value = withTiming(
+        0,
+        { duration: DURATION.fast, easing: EASE.inOut },
+        finished => {
+          if (finished) runOnJS(setRendered)(false);
+        },
+      );
     }
   }, [visible, reduce, progress]);
+
+  const backdropStyle = useAnimatedStyle(() => ({
+    opacity: progress.value,
+  }));
+
+  const cardStyle = useAnimatedStyle(() => ({
+    opacity: progress.value,
+    transform: [
+      {
+        scale: interpolate(progress.value, [0, 1], [0.96, 1]),
+      },
+    ],
+  }));
 
   if (!rendered) return null;
 
   const valid = address.replace(/\D/g, '').length >= 3;
-
-  const opacity = progress;
-
-  const scale = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.96, 1],
-  });
 
   return (
     <Modal
@@ -89,10 +97,8 @@ export function ComposeModal({
         <Animated.View
           style={[
             StyleSheet.absoluteFill,
-            {
-              backgroundColor: c.overlay,
-              opacity,
-            },
+            backdropStyle,
+            { backgroundColor: c.overlay },
           ]}
         >
           <Pressable
@@ -107,11 +113,8 @@ export function ComposeModal({
         <Animated.View
           style={[
             styles.card,
-            {
-              backgroundColor: c.surface,
-              opacity,
-              transform: [{ scale }],
-            },
+            cardStyle,
+            { backgroundColor: c.surface },
           ]}
         >
           <View style={styles.heading}>

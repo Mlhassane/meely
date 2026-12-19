@@ -56,7 +56,7 @@ Animated.sequence = Animated.parallel;
    initiale et les animations se résolvent immédiatement à leur cible. */
 jest.mock('react-native-reanimated', () => {
   const React = require('react');
-  const { Text, View } = require('react-native');
+  const { Text, View, FlatList } = require('react-native');
 
   const identity = x => x;
   const Easing = {
@@ -92,20 +92,36 @@ jest.mock('react-native-reanimated', () => {
     return a + (b - a) * t;
   };
 
+  /* Couleur de l'étape la plus proche : suffisant pour les tests. */
+  const interpolateColor = (value, input, output) => {
+    if (value <= input[0]) return output[0];
+    const last = input.length - 1;
+    if (value >= input[last]) return output[last];
+    let i = 0;
+    while (value > input[i + 1]) i++;
+    const t =
+      (value - input[i]) / (input[i + 1] - input[i] || 1);
+    return t < 0.5 ? output[i] : output[i + 1];
+  };
+
   return {
     __esModule: true,
     default: {
       View,
       Text,
+      FlatList,
       createAnimatedComponent: component => component,
     },
     View,
     Text,
     Easing,
     Extrapolation: { CLAMP: 'clamp', EXTEND: 'extend', IDENTITY: 'identity' },
+    FadeInDown: {},
     interpolate,
+    interpolateColor,
     useSharedValue: initial => React.useRef({ value: initial }).current,
     useAnimatedStyle: fn => fn(),
+    useAnimatedScrollHandler: handler => handler,
     useAnimatedProps: fn => fn(),
     useDerivedValue: fn => {
       const ref = React.useRef(null);

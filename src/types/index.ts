@@ -45,8 +45,6 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 /** Taille de texte d'un fil : petit / moyen / grand. */
 export type ThreadTextSize = 's' | 'm' | 'l';
 
-export type InboxFilter = 'all' | 'unread' | 'archived';
-
 /** Une entrée de la pile de navigation. */
 export type Route =
   | { name: 'inbox' }

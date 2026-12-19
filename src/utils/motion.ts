@@ -1,4 +1,4 @@
-import { Easing } from 'react-native';
+import { Easing } from 'react-native-reanimated';
 
 /** Durées partagées (ms) - un seul vocabulaire de mouvement dans l'app. */
 export const DURATION = { fast: 160, base: 260, slow: 360 };
@@ -10,5 +10,5 @@ export const EASE = {
   inOut: Easing.bezier(0.4, 0, 0.2, 1),
 };
 
-/** Config des ressorts Animated. */
-export const SPRING = { speed: 20, bounciness: 7 };
+/** Config des ressorts Reanimated. */
+export const SPRING = { damping: 18, stiffness: 220, mass: 0.9 };

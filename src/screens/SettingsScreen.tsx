@@ -1,7 +1,7 @@
-
 import { useCallback, useEffect, useState } from 'react';
 import {
   Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -20,6 +20,7 @@ import {
   Palette,
   Sparkles,
   Info,
+  ArchiveRestore,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -30,8 +31,10 @@ import {
   getBlockedAddresses,
   hasSmsPermissions,
   isDefaultSmsApp,
+  loadConversations,
   requestDefaultSmsRole,
   requestSmsPermissions,
+  setArchived,
   setBlocked,
   smsSupported,
 } from '../services/sms';
@@ -41,6 +44,7 @@ import { loadAiApiKey, saveAiApiKey } from '../services/storage';
 import { hasEnvAiKey } from '../services/ai';
 import { useTheme } from '../theme';
 import type { ThemeMode } from '../types';
+import type { Conversation } from '../types';
 import { formatPhone } from '../utils/phone';
 
 const THEMES = [
@@ -56,11 +60,20 @@ interface Props {
 export function SettingsScreen({ onBack }: Props) {
   const c = useTheme();
   const insets = useSafeAreaInsets();
-  const { themeMode, setThemeMode, effectsEnabled, setEffectsEnabled } =
-    useThemeMode();
+  const {
+    themeMode,
+    setThemeMode,
+    effectsEnabled,
+    setEffectsEnabled,
+    sendSoundEnabled,
+    setSendSoundEnabled,
+  } = useThemeMode();
 
   const [aiKeyInput, setAiKeyInput] = useState('');
   const [aiKeySaved, setAiKeySaved] = useState('');
+  const [aiKeySaving, setAiKeySaving] = useState(false);
+  const [aiKeyFeedback, setAiKeyFeedback] = useState<string | null>(null);
+  const [aiKeyFeedbackError, setAiKeyFeedbackError] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -75,34 +88,60 @@ export function SettingsScreen({ onBack }: Props) {
     };
   }, []);
 
-  const saveAiKey = () => {
+  const saveAiKey = async () => {
     const key = aiKeyInput.trim();
-    saveAiApiKey(key).catch(() => {});
-    setAiKeySaved(key);
+    setAiKeySaving(true);
+    setAiKeyFeedback(null);
+    try {
+      await saveAiApiKey(key);
+      setAiKeySaved(key);
+      setAiKeyInput(key);
+      setAiKeyFeedback('Clé enregistrée sur ce téléphone.');
+      setAiKeyFeedbackError(false);
+    } catch {
+      setAiKeyFeedback('Impossible d’enregistrer la clé. Réessaie.');
+      setAiKeyFeedbackError(true);
+    } finally {
+      setAiKeySaving(false);
+    }
   };
 
-  const clearAiKey = () => {
-    saveAiApiKey('').catch(() => {});
-    setAiKeySaved('');
-    setAiKeyInput('');
+  const clearAiKey = async () => {
+    setAiKeySaving(true);
+    setAiKeyFeedback(null);
+    try {
+      await saveAiApiKey('');
+      setAiKeySaved('');
+      setAiKeyInput('');
+      setAiKeyFeedback('Clé retirée de ce téléphone.');
+      setAiKeyFeedbackError(false);
+    } catch {
+      setAiKeyFeedback('Impossible de retirer la clé. Réessaie.');
+      setAiKeyFeedbackError(true);
+    } finally {
+      setAiKeySaving(false);
+    }
   };
 
   const [defaultApp, setDefaultApp] = useState(true);
   const [permissions, setPermissions] = useState(true);
   const [blocked, setBlockedList] = useState<string[]>([]);
+  const [archivedConversations, setArchivedConversations] = useState<Conversation[]>([]);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      const [isDefault, hasPermissions, blockedAddresses] =
-        await Promise.all([
-          isDefaultSmsApp(),
-          hasSmsPermissions(),
-          getBlockedAddresses(),
-        ]);
+      const [isDefault, hasPermissions, blockedAddresses, conversations] = await Promise.all([
+        isDefaultSmsApp(),
+        hasSmsPermissions(),
+        getBlockedAddresses(),
+        loadConversations(),
+      ]);
 
       setDefaultApp(isDefault);
       setPermissions(hasPermissions);
       setBlockedList(blockedAddresses);
+      setArchivedConversations(conversations.filter(conversation => conversation.archived));
     } catch {
       // Garde les dernières valeurs connues.
     }
@@ -120,10 +159,19 @@ export function SettingsScreen({ onBack }: Props) {
     }
   };
 
+  const restoreConversation = async (threadId: number) => {
+    try {
+      await setArchived(threadId, false);
+      const conversations = await loadConversations();
+      setArchivedConversations(conversations.filter(conversation => conversation.archived));
+      setArchiveError(null);
+    } catch {
+      setArchiveError('La conversation n’a pas pu être restaurée.');
+    }
+  };
+
   const SectionTitle = ({ children }: { children: string }) => (
-    <Text style={[styles.sectionTitle, { color: c.muted }]}>
-      {children}
-    </Text>
+    <Text style={[styles.sectionTitle, { color: c.muted }]}>{children}</Text>
   );
 
   const StatusRow = ({
@@ -142,9 +190,7 @@ export function SettingsScreen({ onBack }: Props) {
   }) => (
     <View style={styles.statusRow}>
       <View style={styles.statusInfo}>
-        <Text style={[styles.rowTitle, { color: c.text }]}>
-          {label}
-        </Text>
+        <Text style={[styles.rowTitle, { color: c.text }]}>{label}</Text>
 
         <Text style={[styles.rowDescription, { color: c.muted }]}>
           {description}
@@ -154,9 +200,7 @@ export function SettingsScreen({ onBack }: Props) {
       {ok ? (
         <View style={styles.statusValue}>
           <Check size={16} color={c.success} />
-          <Text style={[styles.statusText, { color: c.success }]}>
-            Actif
-          </Text>
+          <Text style={[styles.statusText, { color: c.success }]}>Actif</Text>
         </View>
       ) : action ? (
         <Pressable
@@ -176,9 +220,7 @@ export function SettingsScreen({ onBack }: Props) {
           </Text>
         </Pressable>
       ) : (
-        <Text style={[styles.statusText, { color: c.danger }]}>
-          Inactif
-        </Text>
+        <Text style={[styles.statusText, { color: c.danger }]}>Inactif</Text>
       )}
     </View>
   );
@@ -195,45 +237,29 @@ export function SettingsScreen({ onBack }: Props) {
     <View style={styles.settingRow}>
       <View style={styles.settingLeft}>
         {icon}
-        <Text style={[styles.rowTitle, { color: c.text }]}>
-          {title}
-        </Text>
+        <Text style={[styles.rowTitle, { color: c.text }]}>{title}</Text>
       </View>
 
       <View style={styles.settingRight}>
-        <Text style={[styles.settingValue, { color: c.muted }]}>
-          {value}
-        </Text>
+        <Text style={[styles.settingValue, { color: c.muted }]}>{value}</Text>
         <ChevronRight size={16} color={c.muted} />
       </View>
     </View>
   );
 
   const divider = (
-    <View
-      style={[
-        styles.divider,
-        { backgroundColor: c.outline },
-      ]}
-    />
+    <View style={[styles.divider, { backgroundColor: c.outline }]} />
   );
 
   return (
     <View style={[styles.root, { backgroundColor: c.bg }]}>
       {/* En-tête */}
-      <View
-        style={[
-          styles.header,
-          { paddingTop: insets.top + 6 },
-        ]}
-      >
+      <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
         <IconButton label="Retour" onPress={onBack}>
           <ChevronLeft size={27} color={c.accent} />
         </IconButton>
 
-        <Text style={[styles.headerTitle, { color: c.text }]}>
-          Réglages
-        </Text>
+        <Text style={[styles.headerTitle, { color: c.text }]}>Réglages</Text>
 
         <View style={styles.headerSpacer} />
       </View>
@@ -248,19 +274,9 @@ export function SettingsScreen({ onBack }: Props) {
         {/* Apparence */}
         <SectionTitle>APPARENCE</SectionTitle>
 
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: c.surface },
-          ]}
-        >
+        <View style={[styles.card, { backgroundColor: c.surface }]}>
           <View style={styles.cardHeading}>
-            <View
-              style={[
-                styles.iconBox,
-                { backgroundColor: c.accentSoft },
-              ]}
-            >
+            <View style={[styles.iconBox, { backgroundColor: c.accentSoft }]}>
               <Palette size={19} color={c.accent} />
             </View>
 
@@ -288,19 +304,9 @@ export function SettingsScreen({ onBack }: Props) {
         <SectionTitle>MESSAGERIE</SectionTitle>
 
         {smsSupported ? (
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: c.surface },
-            ]}
-          >
+          <View style={[styles.card, { backgroundColor: c.surface }]}>
             <View style={styles.cardHeading}>
-              <View
-                style={[
-                  styles.iconBox,
-                  { backgroundColor: c.accentSoft },
-                ]}
-              >
+              <View style={[styles.iconBox, { backgroundColor: c.accentSoft }]}>
                 <MessageSquare size={19} color={c.accent} />
               </View>
 
@@ -340,19 +346,9 @@ export function SettingsScreen({ onBack }: Props) {
             />
           </View>
         ) : (
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: c.surface },
-            ]}
-          >
+          <View style={[styles.card, { backgroundColor: c.surface }]}>
             <View style={styles.cardHeading}>
-              <View
-                style={[
-                  styles.iconBox,
-                  { backgroundColor: c.surfaceAlt },
-                ]}
-              >
+              <View style={[styles.iconBox, { backgroundColor: c.surfaceAlt }]}>
                 <Smartphone size={19} color={c.muted} />
               </View>
 
@@ -369,22 +365,58 @@ export function SettingsScreen({ onBack }: Props) {
           </View>
         )}
 
+        <SectionTitle>ARCHIVES</SectionTitle>
+        <View style={[styles.card, { backgroundColor: c.surface }]}>
+          <View style={styles.cardHeading}>
+            <View style={[styles.iconBox, { backgroundColor: c.accentSoft }]}>
+              <ArchiveRestore size={19} color={c.accent} />
+            </View>
+            <View style={styles.headingText}>
+              <Text style={[styles.rowTitle, { color: c.text }]}>
+                Conversations archivées
+              </Text>
+              <Text style={[styles.rowDescription, { color: c.muted }]}>
+                {archivedConversations.length === 0
+                  ? 'Aucune conversation archivée'
+                  : `${archivedConversations.length} conversation${archivedConversations.length > 1 ? 's' : ''}`}
+              </Text>
+            </View>
+          </View>
+          {archivedConversations.map((conversation, index) => (
+            <View key={conversation.threadId}>
+              {index > 0 ? divider : null}
+              <View style={styles.archivedRow}>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.rowTitle, styles.archivedName, { color: c.text }]}
+                >
+                  {conversation.contactName || formatPhone(conversation.address)}
+                </Text>
+                <Pressable
+                  onPress={() => restoreConversation(conversation.threadId)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Désarchiver ${conversation.contactName || conversation.address}`}
+                  style={({ pressed }) => [
+                    styles.actionButton,
+                    { backgroundColor: c.accentSoft, opacity: pressed ? 0.7 : 1 },
+                  ]}
+                >
+                  <Text style={[styles.actionText, { color: c.accent }]}>Restaurer</Text>
+                </Pressable>
+              </View>
+            </View>
+          ))}
+          {archiveError ? (
+            <Text style={[styles.archiveError, { color: c.danger }]}>{archiveError}</Text>
+          ) : null}
+        </View>
+
         {/* Numéros bloqués */}
         <SectionTitle>CONFIDENTIALITÉ</SectionTitle>
 
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: c.surface },
-          ]}
-        >
+        <View style={[styles.card, { backgroundColor: c.surface }]}>
           <View style={styles.cardHeading}>
-            <View
-              style={[
-                styles.iconBox,
-                { backgroundColor: c.accentSoft },
-              ]}
-            >
+            <View style={[styles.iconBox, { backgroundColor: c.accentSoft }]}>
               <ShieldCheck size={19} color={c.accent} />
             </View>
 
@@ -396,7 +428,9 @@ export function SettingsScreen({ onBack }: Props) {
               <Text style={[styles.rowDescription, { color: c.muted }]}>
                 {blocked.length === 0
                   ? 'Aucun numéro bloqué'
-                  : `${blocked.length} numéro${blocked.length > 1 ? 's' : ''} bloqué${blocked.length > 1 ? 's' : ''}`}
+                  : `${blocked.length} numéro${
+                      blocked.length > 1 ? 's' : ''
+                    } bloqué${blocked.length > 1 ? 's' : ''}`}
               </Text>
             </View>
           </View>
@@ -410,9 +444,7 @@ export function SettingsScreen({ onBack }: Props) {
                   {index > 0 ? divider : null}
 
                   <View style={styles.blockedRow}>
-                    <Text
-                      style={[styles.rowTitle, { color: c.text }]}
-                    >
+                    <Text style={[styles.rowTitle, { color: c.text }]}>
                       {formatPhone(address)}
                     </Text>
 
@@ -438,12 +470,7 @@ export function SettingsScreen({ onBack }: Props) {
         {/* À propos */}
         <SectionTitle>ANIMATIONS</SectionTitle>
 
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: c.surface },
-          ]}
-        >
+        <View style={[styles.card, { backgroundColor: c.surface }]}>
           <View style={styles.settingRow}>
             <View style={styles.settingLeft}>
               <Sparkles size={18} color={c.muted} />
@@ -459,19 +486,37 @@ export function SettingsScreen({ onBack }: Props) {
             />
           </View>
           <Text style={[styles.settingHint, { color: c.muted }]}>
-            Confettis, ballons et feux d’artifice sur les mots-clés festifs
-            (« joyeux anniversaire », « bonne année »…).
+            Confettis, ballons et feux d’artifice sur les mots-clés festifs («
+            joyeux anniversaire », « bonne année »…).
           </Text>
         </View>
 
+        {Platform.OS === 'android' ? (
+          <View style={[styles.card, { backgroundColor: c.surface }]}>
+            <View style={styles.settingRow}>
+              <View style={styles.settingLeft}>
+                <MessageSquare size={18} color={c.muted} />
+                <Text style={[styles.rowTitle, { color: c.text }]}>
+                Son des messages
+                </Text>
+              </View>
+              <Switch
+                value={sendSoundEnabled}
+                onValueChange={setSendSoundEnabled}
+                trackColor={{ false: c.outline, true: c.accent }}
+              accessibilityLabel="Son des messages quand une discussion est ouverte"
+              />
+            </View>
+            <Text style={[styles.settingHint, { color: c.muted }]}>
+            Dans une discussion ouverte, le son accompagne l’envoi et la
+            réception. Le volume et le mode silencieux du téléphone s’appliquent.
+            </Text>
+          </View>
+        ) : null}
+
         <SectionTitle>INTELLIGENCE ARTIFICIELLE</SectionTitle>
 
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: c.surface },
-          ]}
-        >
+        <View style={[styles.card, { backgroundColor: c.surface }]}>
           <Text style={[styles.rowTitle, { color: c.text }]}>
             Clé API de suggestions
           </Text>
@@ -481,14 +526,18 @@ export function SettingsScreen({ onBack }: Props) {
               { color: c.muted, paddingHorizontal: 0 },
             ]}
           >
-            Optionnel : avec une clé, les réponses suggérées sont générées
-            par l’IA (les messages récents sont envoyés au fournisseur).
-            Sans clé, elles restent locales et hors-ligne.
+            Optionnel : une clé OpenAI (sk-…) ou Groq (gsk_…) active les
+            réponses IA (les messages récents sont envoyés au fournisseur).
+            Sur Android, la clé enregistrée ici est chiffrée avec le Keystore.
+            Sans clé, les suggestions restent locales et hors-ligne.
+            {hasEnvAiKey && !aiKeySaved
+              ? '\nLa clé Groq de développement est active.'
+              : ''}
           </Text>
           <TextInput
             value={aiKeyInput}
             onChangeText={setAiKeyInput}
-            placeholder="sk-…"
+            placeholder="sk-… ou gsk_…"
             placeholderTextColor={c.muted}
             secureTextEntry
             autoCapitalize="none"
@@ -506,19 +555,24 @@ export function SettingsScreen({ onBack }: Props) {
           <View style={styles.aiButtons}>
             <Pressable
               onPress={saveAiKey}
+              disabled={aiKeySaving}
               accessibilityLabel="Enregistrer la clé API"
               style={[
                 styles.aiSaveBtn,
-                { backgroundColor: c.accent },
+                {
+                  backgroundColor: c.accent,
+                  opacity: aiKeySaving ? 0.65 : 1,
+                },
               ]}
             >
               <Text style={[styles.aiSaveText, { color: c.accentInk }]}>
-                Enregistrer
+                {aiKeySaving ? 'Enregistrement…' : 'Enregistrer'}
               </Text>
             </Pressable>
             {aiKeySaved ? (
               <Pressable
                 onPress={clearAiKey}
+                disabled={aiKeySaving}
                 accessibilityLabel="Retirer la clé API"
                 hitSlop={8}
               >
@@ -528,23 +582,23 @@ export function SettingsScreen({ onBack }: Props) {
               </Pressable>
             ) : null}
           </View>
-          <Text style={[styles.aiStatus, { color: c.muted }]}>
-            {aiKeySaved
+          <Text
+            style={[
+              styles.aiStatus,
+              { color: aiKeyFeedbackError ? c.danger : c.muted },
+            ]}
+          >
+            {aiKeyFeedback ?? (aiKeySaved
               ? 'Clé active : suggestions générées par l’IA.'
               : hasEnvAiKey
-                ? 'Clé du fichier .env.local active (Groq).'
-                : 'Aucune clé : suggestions locales hors-ligne.'}
+                ? 'Clé Groq de développement active.'
+                : 'Aucune clé : suggestions locales hors-ligne.')}
           </Text>
         </View>
 
         <SectionTitle>À PROPOS</SectionTitle>
 
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: c.surface },
-          ]}
-        >
+        <View style={[styles.card, { backgroundColor: c.surface }]}>
           <SettingRow
             icon={<Info size={18} color={c.muted} />}
             title="Version"
@@ -697,6 +751,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+
+  archivedRow: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+
+  archivedName: {
+    flex: 1,
+  },
+
+  archiveError: {
+    fontSize: 12,
+    marginTop: 8,
   },
 
   settingHint: {

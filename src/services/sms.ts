@@ -1,4 +1,3 @@
-
 import { DeviceEventEmitter, NativeModules, Platform } from 'react-native';
 import type { Conversation, SmsMessage } from '../types';
 import { createDemoState } from './demoData';
@@ -29,6 +28,7 @@ interface MeelySmsNative {
     beforeDate: number,
   ): Promise<SmsMessage[]>;
   sendSms(address: string, body: string): Promise<number>;
+  playMessageSound(): void;
   copyText(text: string): Promise<boolean>;
   markThreadRead(threadId: number): Promise<void>;
   setArchived(threadId: number, archived: boolean): Promise<void>;
@@ -70,14 +70,11 @@ function demoConversations(): Conversation[] {
 }
 
 function demoMessages(threadId: number, address: string): SmsMessage[] {
-  const id =
-    threadId >= 0 ? threadId : demoFind(address)?.threadId;
+  const id = threadId >= 0 ? threadId : demoFind(address)?.threadId;
 
   if (id == null) return [];
 
-  return [...(demo.messages[id] ?? [])].sort(
-    (a, b) => a.date - b.date,
-  );
+  return [...(demo.messages[id] ?? [])].sort((a, b) => a.date - b.date);
 }
 
 function demoSend(address: string, body: string): number {
@@ -125,28 +122,20 @@ function demoSend(address: string, body: string): number {
 /* ------------------------------------------------------------------ */
 
 export function isDefaultSmsApp(): Promise<boolean> {
-  return native
-    ? native.isDefaultSmsApp()
-    : Promise.resolve(true);
+  return native ? native.isDefaultSmsApp() : Promise.resolve(true);
 }
 
 /** Ouvre l'écran système pour devenir l'app SMS par défaut. */
 export function requestDefaultSmsRole(): Promise<boolean> {
-  return native
-    ? native.requestDefaultSmsRole()
-    : Promise.resolve(false);
+  return native ? native.requestDefaultSmsRole() : Promise.resolve(false);
 }
 
 export function hasSmsPermissions(): Promise<boolean> {
-  return native
-    ? native.hasPermissions()
-    : Promise.resolve(true);
+  return native ? native.hasPermissions() : Promise.resolve(true);
 }
 
 export function requestSmsPermissions(): Promise<boolean> {
-  return native
-    ? native.requestPermissions()
-    : Promise.resolve(true);
+  return native ? native.requestPermissions() : Promise.resolve(true);
 }
 
 let conversationsCache: Conversation[] | null = null;
@@ -186,9 +175,7 @@ export function getCachedConversations(): Conversation[] | null {
  * Remplit le cache depuis le disque (démarrage à froid) afin d'afficher la
  * boîte de réception sans attendre le scan natif des SMS.
  */
-export async function hydrateConversations(): Promise<
-  Conversation[] | null
-> {
+export async function hydrateConversations(): Promise<Conversation[] | null> {
   if (conversationsCache != null) return conversationsCache;
 
   const persisted = await loadPersistedConversations();
@@ -204,15 +191,10 @@ export async function hydrateConversations(): Promise<
    Chaque entrée est datée : un fil rouvert peu après sa dernière lecture
    n'a pas besoin d'un nouveau scan natif. */
 
-const messagesCache = new Map<
-  string,
-  { list: SmsMessage[]; at: number }
->();
+const messagesCache = new Map<string, { list: SmsMessage[]; at: number }>();
 
 function messagesKey(threadId: number, address: string): string {
-  return threadId >= 0
-    ? `t${threadId}`
-    : `a${normalizeAddress(address)}`;
+  return threadId >= 0 ? `t${threadId}` : `a${normalizeAddress(address)}`;
 }
 
 /** Derniers messages chargés pour ce fil, ou null si jamais chargés. */
@@ -299,13 +281,19 @@ export function loadMessagesPage(
 }
 
 /** Envoie un SMS et renvoie l'identifiant de conversation. */
-export function sendSms(
-  address: string,
-  body: string,
-): Promise<number> {
+export function sendSms(address: string, body: string): Promise<number> {
   return native
     ? native.sendSms(address, body)
     : Promise.resolve(demoSend(address, body));
+}
+
+/** Joue le retour sonore natif après que le système a accepté l'envoi. */
+export function playMessageSound(): void {
+  try {
+    native?.playMessageSound?.();
+  } catch {
+    /* Le son reste facultatif. */
+  }
 }
 
 export function markRead(threadId: number): Promise<void> {
@@ -320,9 +308,7 @@ export function markRead(threadId: number): Promise<void> {
     });
   }
 
-  const conv = demo.conversations.find(
-    c => c.threadId === threadId,
-  );
+  const conv = demo.conversations.find(c => c.threadId === threadId);
 
   if (conv) {
     conv.unreadCount = 0;
@@ -346,19 +332,14 @@ export function setArchived(
 ): Promise<void> {
   if (native) return native.setArchived(threadId, archived);
 
-  const conv = demo.conversations.find(
-    c => c.threadId === threadId,
-  );
+  const conv = demo.conversations.find(c => c.threadId === threadId);
 
   if (conv) conv.archived = archived;
 
   return Promise.resolve();
 }
 
-export function setPinned(
-  threadId: number,
-  pinned: boolean,
-): Promise<void> {
+export function setPinned(threadId: number, pinned: boolean): Promise<void> {
   if (native) {
     return native.setPinned(threadId, pinned).then(() => {
       const conv = conversationsCache?.find(c => c.threadId === threadId);
@@ -372,10 +353,7 @@ export function setPinned(
   return Promise.resolve();
 }
 
-export function setBlocked(
-  address: string,
-  blocked: boolean,
-): Promise<void> {
+export function setBlocked(address: string, blocked: boolean): Promise<void> {
   if (native) return native.setBlocked(address, blocked);
 
   const key = normalizeAddress(address);
@@ -398,9 +376,7 @@ export function getBlockedAddresses(): Promise<string[]> {
     : Promise.resolve([...demo.blocked]);
 }
 
-export function searchMessages(
-  query: string,
-): Promise<SmsMessage[]> {
+export function searchMessages(query: string): Promise<SmsMessage[]> {
   if (native) return native.searchMessages(query);
 
   const q = query.trim().toLowerCase();
@@ -424,9 +400,7 @@ export function searchMessages(
 
 /** Adresse reçue via un lien sms: (notification ou ACTION_SENDTO). */
 export function consumeLaunchAddress(): Promise<string | null> {
-  return native
-    ? native.consumeLaunchAddress()
-    : Promise.resolve(null);
+  return native ? native.consumeLaunchAddress() : Promise.resolve(null);
 }
 
 /** Fil cible d'une ouverture via la bulle Android, consommé une seule fois. */
@@ -447,13 +421,11 @@ export function cancelConversationNotification(
 }
 
 /** S'abonne aux SMS reçus. Renvoie la fonction de désabonnement. */
-export function onSmsReceived(
-  callback: () => void,
-): () => void {
-  const sub = DeviceEventEmitter.addListener(SMS_EVENT, () => {
+export function onSmsReceived(callback: (threadId: number) => void): () => void {
+  const sub = DeviceEventEmitter.addListener(SMS_EVENT, (threadId: number) => {
     // Un nouveau SMS rend les fils en cache périmés.
     messagesCache.clear();
-    callback();
+    callback(threadId);
   });
 
   return () => sub.remove();

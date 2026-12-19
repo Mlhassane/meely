@@ -1,4 +1,3 @@
-
 import { memo, useEffect, useRef, useState } from 'react';
 import {
   Pressable,
@@ -60,46 +59,44 @@ function MessageBubbleBase({
   const reduce = useReduceMotion();
   const effect = message.effect;
 
-  const progress = useSharedValue(
-    fresh && !reduce && effect !== 'none' ? 0 : 1,
-  );
+  const progress = useSharedValue(fresh && !reduce ? 0 : 1);
   const press = useSharedValue(1);
   const badge = useSharedValue(0);
 
   const bubbleRef = useRef<ViewInstance>(null);
 
-  const [localReaction, setLocalReaction] =
-    useState<ReactionKey | null>(null);
+  const [localReaction, setLocalReaction] = useState<ReactionKey | null>(null);
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
 
-  const current =
-    reaction !== undefined ? reaction : localReaction;
+  const current = reaction !== undefined ? reaction : localReaction;
 
   const failed = message.type === 'failed';
   const outgoing = message.type === 'sent' || failed;
 
   // Animation d'entrée
   useEffect(() => {
-    if (reduce || !fresh || effect === 'none') {
+    if (reduce || !fresh) {
       progress.value = 1;
       return;
     }
 
-    // Ressort façon iMessage : lancement rapide, léger dépassement,
-    // pose en douceur (~0,35 s). Le « slam » est plus rebondissant.
+    // Les envois ont un petit ressort depuis le composeur. Les réceptions
+    // glissent doucement depuis la gauche sans rebond marqué.
     progress.value = withSpring(1, {
       ...(effect === 'slam'
         ? { damping: 11, stiffness: 170, mass: 0.9 }
         : effect === 'gentle'
           ? { damping: 20, stiffness: 220, mass: 0.8 }
-          : { damping: 18, stiffness: 200, mass: 0.8 }),
+          : outgoing
+            ? { damping: 14, stiffness: 260, mass: 0.75 }
+            : { damping: 20, stiffness: 230, mass: 0.8 }),
     });
     // Hors bulle fraîche, pas d'animation d'entrée : pendant le défilement
     // d'un long fil, les bulles entrent dans la fenêtre par centaines —
     // les animer toutes coûtait cher à chaque ouverture.
-  }, [progress, reduce, fresh, effect]);
+  }, [progress, reduce, fresh, effect, outgoing]);
 
   // Animation des réactions
   useEffect(() => {
@@ -132,12 +129,10 @@ function MessageBubbleBase({
 
   // Ouverture du sélecteur de réactions
   const openPicker = () => {
-    bubbleRef.current?.measureInWindow(
-      (x, y, width, height) => {
-        setAnchor({ x, y, width, height });
-        setPickerOpen(true);
-      },
-    );
+    bubbleRef.current?.measureInWindow((x, y, width, height) => {
+      setAnchor({ x, y, width, height });
+      setPickerOpen(true);
+    });
   };
 
   // Sélection d'une réaction
@@ -149,20 +144,24 @@ function MessageBubbleBase({
     setPickerOpen(false);
   };
 
-  // Opacité et transformations d'entrée (thread UI) : l'opacité arrive
-  // avant la fin du mouvement, comme sur iMessage (la bulle est lisible
-  // pendant qu'elle se pose encore). La bulle fraîche jaillit depuis le
-  // composer (départ bas + petite échelle, ancrée au coin du composer via
-  // `transformOrigin`) puis se pose dans le fil, sans glissade latérale.
+  // Mouvement différencié : l'envoi jaillit du coin du composeur, la
+  // réception se pose depuis la gauche avec un fondu très court.
   const rowAnimatedStyle = useAnimatedStyle(() => ({
     opacity: interpolate(
       progress.value,
-      [0, effect === 'slam' ? 0.15 : 0.25],
+      [0, effect === 'slam' ? 0.15 : outgoing ? 0.22 : 0.38],
       [0, 1],
       Extrapolation.CLAMP,
     ),
     transform: fresh
       ? [
+          {
+            translateX: interpolate(
+              progress.value,
+              [0, 1],
+              effect === 'slam' ? [0, 0] : outgoing ? [7, 0] : [-10, 0],
+            ),
+          },
           {
             translateY: interpolate(
               progress.value,
@@ -171,7 +170,9 @@ function MessageBubbleBase({
                 ? [10, 0]
                 : effect === 'gentle'
                   ? [14, 0]
-                  : [36, 0],
+                  : outgoing
+                    ? [22, 0]
+                    : [8, 0],
             ),
           },
           {
@@ -182,7 +183,9 @@ function MessageBubbleBase({
                 ? [2.2, 1]
                 : effect === 'gentle'
                   ? [0.9, 1]
-                  : [0.75, 1],
+                  : outgoing
+                    ? [0.78, 1]
+                    : [0.97, 1],
             ),
           },
         ]
@@ -194,37 +197,23 @@ function MessageBubbleBase({
   }));
 
   const badgeAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(
-      badge.value,
-      [0, 0.4],
-      [0, 1],
-      Extrapolation.CLAMP,
-    ),
+    opacity: interpolate(badge.value, [0, 0.4], [0, 1], Extrapolation.CLAMP),
     transform: [
       {
-        scale: interpolate(
-          badge.value,
-          [0, 1],
-          [0.2, 1],
-          Extrapolation.CLAMP,
-        ),
+        scale: interpolate(badge.value, [0, 1], [0.2, 1], Extrapolation.CLAMP),
       },
     ],
   }));
 
   // Arrondis des bulles façon iMessage
   const radius = {
-    borderTopLeftRadius:
-      !outgoing && !first ? TIGHT : RADIUS.lg,
+    borderTopLeftRadius: !outgoing && !first ? TIGHT : RADIUS.lg,
 
-    borderTopRightRadius:
-      outgoing && !first ? TIGHT : RADIUS.lg,
+    borderTopRightRadius: outgoing && !first ? TIGHT : RADIUS.lg,
 
-    borderBottomLeftRadius:
-      !outgoing ? TIGHT : RADIUS.lg,
+    borderBottomLeftRadius: !outgoing ? TIGHT : RADIUS.lg,
 
-    borderBottomRightRadius:
-      outgoing ? TIGHT : RADIUS.lg,
+    borderBottomRightRadius: outgoing ? TIGHT : RADIUS.lg,
   };
 
   // Couleurs dynamiques du thème iOS (+ couleur de fil éventuelle)
@@ -258,17 +247,12 @@ function MessageBubbleBase({
               ? '50% 50%'
               : outgoing
                 ? '100% 100%'
-                : '0% 100%',
+                : '0% 85%',
         },
         rowAnimatedStyle,
       ]}
     >
-      <View
-        style={[
-          styles.column,
-          outgoing ? styles.colOut : styles.colIn,
-        ]}
-      >
+      <View style={[styles.column, outgoing ? styles.colOut : styles.colIn]}>
         <Animated.View style={pressAnimatedStyle}>
           <Pressable
             ref={bubbleRef}
@@ -278,12 +262,13 @@ function MessageBubbleBase({
             onPressOut={() => pressTo(1)}
             accessibilityRole="button"
             accessibilityHint="Appui long pour réagir"
-            style={[
-              bubbleStyle,
-              failed && styles.failed,
-            ]}
+            style={[bubbleStyle, failed && styles.failed]}
           >
-            <Text style={bodyStyle}>
+            <Text
+              textBreakStrategy="simple"
+              android_hyphenationFrequency="full"
+              style={bodyStyle}
+            >
               {message.body}
             </Text>
 
@@ -293,10 +278,7 @@ function MessageBubbleBase({
                 width={9}
                 height={13}
                 viewBox="0 0 9 13"
-                style={[
-                  styles.tail,
-                  outgoing ? styles.tailOut : styles.tailIn,
-                ]}
+                style={[styles.tail, outgoing ? styles.tailOut : styles.tailIn]}
               >
                 <Path
                   d={
@@ -304,9 +286,7 @@ function MessageBubbleBase({
                       ? 'M0,0 C0,7 2,11 9,13 L0,13 Z'
                       : 'M9,0 C9,7 7,11 0,13 L9,13 Z'
                   }
-                  fill={
-                    outgoing ? bubbleOutColor : c.bubbleIn
-                  }
+                  fill={outgoing ? bubbleOutColor : c.bubbleIn}
                 />
               </Svg>
             ) : null}
@@ -317,13 +297,9 @@ function MessageBubbleBase({
                 pointerEvents="none"
                 style={[
                   styles.badge,
-                  outgoing
-                    ? styles.badgeOut
-                    : styles.badgeIn,
+                  outgoing ? styles.badgeOut : styles.badgeIn,
                   {
-                    backgroundColor: outgoing
-                      ? c.bubbleIn
-                      : c.accent,
+                    backgroundColor: outgoing ? c.bubbleIn : c.accent,
 
                     borderColor: c.bg,
                   },
@@ -333,11 +309,7 @@ function MessageBubbleBase({
                 <ReactionGlyph
                   kind={current}
                   size={15}
-                  tint={
-                    outgoing
-                      ? undefined
-                      : c.bubbleOutText
-                  }
+                  tint={outgoing ? undefined : c.bubbleOutText}
                 />
               </Animated.View>
             ) : null}
@@ -347,28 +319,14 @@ function MessageBubbleBase({
         {/* Heure et statut du message */}
         {last || statusAnchor || failed ? (
           <View style={styles.meta}>
-            
-
             {failed ? (
-              <Text
-                style={[
-                  styles.time,
-                  { color: c.danger },
-                ]}
-              >
+              <Text style={[styles.time, { color: c.danger }]}>
                 Échec de l’envoi
               </Text>
             ) : null}
 
             {statusAnchor && outgoing && !failed ? (
-              <Text
-                style={[
-                  styles.time,
-                  { color: c.accent },
-                ]}
-              >
-                Envoyé
-              </Text>
+              <Text style={[styles.time, { color: c.accent }]}>Envoyé</Text>
             ) : null}
           </View>
         ) : null}
@@ -386,7 +344,11 @@ function MessageBubbleBase({
           onClose={() => setPickerOpen(false)}
         >
           <View style={bubbleStyle}>
-            <Text style={bodyStyle}>
+            <Text
+              textBreakStrategy="simple"
+              android_hyphenationFrequency="full"
+              style={bodyStyle}
+            >
               {message.body}
             </Text>
           </View>
@@ -414,6 +376,8 @@ const styles = StyleSheet.create({
 
   column: {
     maxWidth: '88%',
+    minWidth: 0,
+    flexShrink: 1,
     gap: 3,
   },
 
@@ -428,6 +392,9 @@ const styles = StyleSheet.create({
   bubble: {
     paddingHorizontal: 14,
     paddingVertical: 9,
+    maxWidth: '100%',
+    minWidth: 0,
+    flexShrink: 1,
   },
 
   tail: {
@@ -451,6 +418,8 @@ const styles = StyleSheet.create({
     fontSize: 16,
     lineHeight: 21,
     letterSpacing: -0.2,
+    minWidth: 0,
+    flexShrink: 1,
   },
 
   meta: {

@@ -1,12 +1,12 @@
 
-import { useEffect, useRef, useState } from 'react';
-import {
-  Animated,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import { useReduceMotion } from '../hooks/useReduceMotion';
 import { SPRING } from '../utils/motion';
 import { RADIUS, useTheme } from '../theme';
@@ -38,19 +38,15 @@ export function Segmented<T extends string>({
     options.findIndex(option => option.value === value),
   );
 
-  const progress = useRef(new Animated.Value(index)).current;
+  const progress = useSharedValue(index);
 
   useEffect(() => {
     if (reduce) {
-      progress.setValue(index);
+      progress.value = index;
       return;
     }
 
-    Animated.spring(progress, {
-      toValue: index,
-      useNativeDriver: true,
-      ...SPRING,
-    }).start();
+    progress.value = withSpring(index, SPRING);
   }, [index, progress, reduce]);
 
   const pillWidth =
@@ -58,13 +54,17 @@ export function Segmented<T extends string>({
       ? (trackWidth - 6) / options.length
       : 0;
 
-  const translateX = progress.interpolate({
-    inputRange: [0, Math.max(1, options.length - 1)],
-    outputRange: [
-      0,
-      Math.max(0, options.length - 1) * pillWidth,
+  const pillStyle = useAnimatedStyle(() => ({
+    transform: [
+      {
+        translateX: interpolate(
+          progress.value,
+          [0, Math.max(1, options.length - 1)],
+          [0, Math.max(0, options.length - 1) * pillWidth],
+        ),
+      },
     ],
-  });
+  }));
 
   return (
     <View
@@ -81,11 +81,11 @@ export function Segmented<T extends string>({
           pointerEvents="none"
           style={[
             styles.pill,
+            pillStyle,
             {
               width: pillWidth,
               backgroundColor: c.surface,
               shadowColor: c.shadow,
-              transform: [{ translateX }],
             },
           ]}
         />

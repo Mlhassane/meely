@@ -37,12 +37,12 @@ export function formatPhone(address: string): string {
 }
 
 const AVATAR_COLORS = [
-  '#F5A623',
-  '#7CB68E',
-  '#6C9BD1',
-  '#D1786C',
-  '#B08BD1',
-  '#D1A86C',
+  '#D7C0AE',
+  '#CDB9A9',
+  '#C7B9A9',
+  '#D9B6A5',
+  '#C6B3A4',
+  '#D5C5B7',
 ];
 
 /** Deux lettres pour l'avatar : initiales du nom, ou 2 premiers caractères. */

@@ -1,8 +1,25 @@
-
-import { useEffect, useRef } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { ArrowUp, Copy, Phone, Plus, X } from 'lucide-react-native';
+import { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { ArrowUp, Copy, Phone, Plus } from 'lucide-react-native';
+import Animated, {
+  Easing,
+  FadeInDown,
+  interpolate,
+  interpolateColor,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useReduceMotion } from '../hooks/useReduceMotion';
 import { RADIUS, useTheme } from '../theme';
 import { PressableScale } from './PressableScale';
 
@@ -55,7 +72,11 @@ export function Composer({
 }: Props) {
   const c = useTheme();
   const insets = useSafeAreaInsets();
+  const reduce = useReduceMotion();
   const canSend = value.trim().length > 0 && !sending;
+  const [inputContentHeight, setInputContentHeight] = useState(21);
+  const expanded = inputContentHeight > 30;
+  const [focused, setFocused] = useState(false);
 
   // Envoi déclenché au relâchement (`press` ou `pressOut`, le premier des
   // deux) : sur appuis rapides le `press` peut être annulé alors que
@@ -75,6 +96,62 @@ export function Composer({
     onSend();
   };
 
+  // --- Animations -----------------------------------------------------
+
+  // Focus du champ : la bordure de la pilule glisse vers la couleur accent.
+  const focus = useSharedValue(0);
+  useEffect(() => {
+    const to = focused ? 1 : 0;
+    focus.value = reduce
+      ? to
+      : withTiming(to, { duration: 180, easing: Easing.out(Easing.quad) });
+  }, [focused, focus, reduce]);
+
+  // Message multiligne : l'arrondi se resserre en douceur.
+  const grow = useSharedValue(expanded ? 1 : 0);
+  useEffect(() => {
+    const to = expanded ? 1 : 0;
+    grow.value = reduce ? to : withTiming(to, { duration: 160 });
+  }, [expanded, grow, reduce]);
+
+  // Bouton d'envoi : jaillit avec un ressort dès qu'un envoi est possible.
+  const active = useSharedValue(canSend ? 1 : 0);
+  useEffect(() => {
+    const to = canSend ? 1 : 0;
+    active.value = reduce
+      ? to
+      : withSpring(to, { damping: 16, stiffness: 260, mass: 0.7 });
+  }, [active, canSend, reduce]);
+
+  // Bouton « + » : pivote de 45° pour devenir « × » quand le panneau s'ouvre.
+  const spin = useSharedValue(attachOpen ? 1 : 0);
+  useEffect(() => {
+    const to = attachOpen ? 1 : 0;
+    spin.value = reduce
+      ? to
+      : withSpring(to, { damping: 15, stiffness: 220, mass: 0.7 });
+  }, [attachOpen, reduce, spin]);
+
+  const pillStyle = useAnimatedStyle(() => ({
+    borderRadius: interpolate(grow.value, [0, 1], [RADIUS.full, 24]),
+    borderColor: interpolateColor(
+      focus.value,
+      [0, 1],
+      [c.outline, c.accent],
+    ),
+  }));
+
+  const sendStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(active.value, [0, 1], [0.8, 1]),
+    transform: [{ scale: interpolate(active.value, [0, 1], [0.92, 1]) }],
+  }));
+
+  const plusStyle = useAnimatedStyle(() => ({
+    transform: [
+      { rotate: `${interpolate(spin.value, [0, 1], [0, 45])}deg` },
+    ],
+  }));
+
   return (
     <View
       style={[
@@ -88,7 +165,10 @@ export function Composer({
     >
       {/* Panneau d'actions du bouton + : appeler / copier / réponses rapides / couleur */}
       {attachOpen ? (
-        <View style={styles.attachPanel}>
+        <Animated.View
+          entering={reduce ? undefined : FadeInDown.duration(180)}
+          style={styles.attachPanel}
+        >
           <View style={styles.attachActionsRow}>
             <PressableScale
               onPress={onCall}
@@ -184,7 +264,7 @@ export function Composer({
               </Text>
             </Pressable>
           </View>
-        </View>
+        </Animated.View>
       ) : null}
 
       <View style={styles.row}>
@@ -201,33 +281,39 @@ export function Composer({
             },
           ]}
         >
-          {attachOpen ? (
-            <X size={19} color={c.text} />
-          ) : (
+          <Animated.View style={plusStyle}>
             <Plus size={19} color={c.text} />
-          )}
+          </Animated.View>
         </PressableScale>
 
-        <View
+        <Animated.View
           style={[
             styles.pill,
             {
               backgroundColor: c.surface,
-              borderColor: c.outline,
+              paddingVertical: expanded ? 8 : 4,
             },
+            pillStyle,
           ]}
         >
           <TextInput
             value={value}
             onChangeText={onChangeText}
-            onFocus={onFocus}
+            onFocus={() => {
+              setFocused(true);
+              onFocus?.();
+            }}
+            onBlur={() => setFocused(false)}
             placeholder="Message"
             placeholderTextColor={c.muted}
+            selectionColor={c.accent}
             multiline
-            style={[
-              styles.input,
-              { color: c.text },
-            ]}
+            textBreakStrategy="simple"
+            textAlignVertical="top"
+            onContentSizeChange={event =>
+              setInputContentHeight(event.nativeEvent.contentSize.height)
+            }
+            style={[styles.input, { color: c.text }]}
             accessibilityLabel="Écrire un message"
           />
 
@@ -256,17 +342,28 @@ export function Composer({
                 backgroundColor: canSend
                   ? (bubbleColor ?? c.bubbleOut)
                   : c.surfaceAlt,
-                opacity: canSend ? 1 : 0.8,
+                // Halo discret sous le bouton actif : il « décolle » de la
+                // pilule au moment où le message devient envoyable.
+                shadowColor: bubbleColor ?? c.bubbleOut,
+                shadowOpacity: canSend ? 0.35 : 0,
+                shadowRadius: 8,
+                shadowOffset: { width: 0, height: 3 },
+                elevation: canSend ? 4 : 0,
               },
+              sendStyle,
             ]}
           >
-            <ArrowUp
-              size={20}
-              strokeWidth={2.5}
-              color={canSend ? c.bubbleOutText : c.muted}
-            />
+            {sending ? (
+              <ActivityIndicator size="small" color={c.muted} />
+            ) : (
+              <ArrowUp
+                size={20}
+                strokeWidth={2.5}
+                color={canSend ? c.bubbleOutText : c.muted}
+              />
+            )}
           </PressableScale>
-        </View>
+        </Animated.View>
       </View>
     </View>
   );
@@ -296,23 +393,26 @@ const styles = StyleSheet.create({
 
   pill: {
     flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'flex-end',
-    borderRadius: RADIUS.full,
     borderWidth: StyleSheet.hairlineWidth,
     paddingLeft: 14,
     paddingRight: 5,
-    paddingVertical: 4,
     minHeight: 42,
   },
 
   input: {
     flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
     fontSize: 15,
     lineHeight: 21,
+    minHeight: 21,
     paddingTop: 7,
     paddingBottom: 7,
-    maxHeight: 110,
+    maxHeight: 120,
   },
 
   send: {

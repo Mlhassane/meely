@@ -31,14 +31,13 @@ export function Navigator() {
     const next = stack.slice(0, -1);
     setStack(next);
 
-    // Retour sur la liste : lui signaler un éventuel rafraîchissement
-    // silencieux (compteurs non-lus, nouveaux messages).
+    // Retour sur la liste : synchroniser les nouveaux messages.
     if (next[next.length - 1].name === 'inbox') {
       setInboxRefreshTick(tick => tick + 1);
     }
   }, [stack]);
 
-  // Retour direct à la liste (après archivage/blocage depuis le détail).
+  // Retour direct à la liste après blocage depuis le détail.
   const popToInbox = useCallback(() => {
     setTransition('pop');
     setStack(s => [s[0]]);

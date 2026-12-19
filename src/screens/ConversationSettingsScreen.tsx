@@ -8,11 +8,11 @@ import {
   View,
 } from 'react-native';
 import {
-  Archive,
   Ban,
   Check,
   ChevronLeft,
   Copy,
+  Archive,
   Phone,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -53,7 +53,7 @@ interface Props {
   address: string;
   contactName?: string;
   onBack: () => void;
-  /** Quitte le fil jusqu'à la liste (après archivage/blocage). */
+  /** Quitte le fil jusqu'à la liste après blocage. */
   onDone: () => void;
 }
 
@@ -123,15 +123,6 @@ export function ConversationSettingsScreen({
     saveThreadBg(key, bg ?? '').catch(() => {});
   };
 
-  const archive = async () => {
-    try {
-      await setArchived(threadId, true);
-      onDone();
-    } catch {
-      setError("La conversation n'a pas pu être archivée.");
-    }
-  };
-
   const block = async () => {
     try {
       await setBlocked(address, true);
@@ -141,13 +132,16 @@ export function ConversationSettingsScreen({
     }
   };
 
+  const archive = async () => {
+    try {
+      await setArchived(threadId, true);
+      onDone();
+    } catch {
+      setError('La conversation n’a pas pu être archivée.');
+    }
+  };
+
   const dangerActions = [
-    {
-      label: 'Archiver la conversation',
-      icon: <Archive size={19} color={c.text} />,
-      color: c.text,
-      onPress: archive,
-    },
     {
       label: 'Bloquer le contact',
       icon: <Ban size={19} color={c.danger} />,
@@ -323,6 +317,18 @@ export function ConversationSettingsScreen({
 
         {/* Actions sur le fil et le contact */}
         <View style={[styles.card, { backgroundColor: c.surface }]}>
+          <Pressable
+            onPress={archive}
+            accessibilityRole="button"
+            accessibilityLabel="Archiver la conversation"
+            style={styles.dangerRow}
+          >
+            <Archive size={19} color={c.text} />
+            <Text style={[styles.dangerLabel, { color: c.text }]}>
+              Archiver la conversation
+            </Text>
+          </Pressable>
+          <View style={[styles.divider, { backgroundColor: c.outline }]} />
           {dangerActions.map((action, i) => (
             <View key={action.label}>
               {i > 0 ? (

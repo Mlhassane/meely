@@ -154,14 +154,18 @@ object NotificationHelper {
         // Les SMS de réaction s'affichent proprement dans la notification.
         val displayBody = if (body.contains("MeelyReact")) "Réaction" else body
 
+        // Conversation SMS individuelle : le nom du contact est le sender.
+        // setConversationTitle() la ferait classer comme conversation de groupe
+        // par Android et peut rendre l'identité dans la notification ambiguë.
         val messagingStyle = NotificationCompat.MessagingStyle(me)
-            .setConversationTitle(displayName)
             .addMessage(displayBody, System.currentTimeMillis(), sender)
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_message)
             .setShortcutId(shortcutId)
             .setStyle(messagingStyle)
+            .setContentTitle(displayName)
+            .setContentText(displayBody)
             .setContentIntent(contentPending)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)

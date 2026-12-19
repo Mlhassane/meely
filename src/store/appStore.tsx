@@ -11,8 +11,10 @@ import { useColorScheme } from 'react-native';
 import { DARK, LIGHT, ThemeContext, type Palette } from '../theme';
 import {
   loadEffectsEnabled,
+  loadSendSoundEnabled,
   loadThemeMode,
   saveEffectsEnabled,
+  saveSendSoundEnabled,
   saveThemeMode,
 } from '../services/storage';
 import type { ThemeMode } from '../types';
@@ -24,6 +26,8 @@ interface AppStore {
   setThemeMode: (mode: ThemeMode) => void;
   effectsEnabled: boolean;
   setEffectsEnabled: (enabled: boolean) => void;
+  sendSoundEnabled: boolean;
+  setSendSoundEnabled: (enabled: boolean) => void;
 }
 
 const StoreContext = createContext<AppStore>({
@@ -33,6 +37,8 @@ const StoreContext = createContext<AppStore>({
   setThemeMode: () => {},
   effectsEnabled: true,
   setEffectsEnabled: () => {},
+  sendSoundEnabled: true,
+  setSendSoundEnabled: () => {},
 });
 
 /** Fournit le thème (palette + préférence) à toute l'app. */
@@ -56,6 +62,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const [effectsEnabled, setEffectsEnabledState] = useState(true);
+  const [sendSoundEnabled, setSendSoundEnabledState] = useState(true);
+
+  useEffect(() => {
+    let mounted = true;
+    loadSendSoundEnabled().then(value => {
+      if (mounted) setSendSoundEnabledState(value);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const setSendSoundEnabled = useCallback((enabled: boolean) => {
+    setSendSoundEnabledState(enabled);
+    saveSendSoundEnabled(enabled);
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -72,7 +94,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     saveEffectsEnabled(enabled);
   }, []);
 
-  const dark = themeMode === 'system' ? system === 'dark' : themeMode === 'dark';
+  const dark =
+    themeMode === 'system' ? system === 'dark' : themeMode === 'dark';
   const palette = dark ? DARK : LIGHT;
 
   const value = useMemo(
@@ -83,8 +106,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setThemeMode,
       effectsEnabled,
       setEffectsEnabled,
+      sendSoundEnabled,
+      setSendSoundEnabled,
     }),
-    [palette, dark, themeMode, setThemeMode, effectsEnabled, setEffectsEnabled],
+    [
+      palette,
+      dark,
+      themeMode,
+      setThemeMode,
+      effectsEnabled,
+      setEffectsEnabled,
+      sendSoundEnabled,
+      setSendSoundEnabled,
+    ],
   );
 
   return (
@@ -95,7 +129,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
 }
 
 export function useThemeMode() {
-  const { themeMode, setThemeMode, dark, effectsEnabled, setEffectsEnabled } =
-    useContext(StoreContext);
-  return { themeMode, setThemeMode, dark, effectsEnabled, setEffectsEnabled };
+  const {
+    themeMode,
+    setThemeMode,
+    dark,
+    effectsEnabled,
+    setEffectsEnabled,
+    sendSoundEnabled,
+    setSendSoundEnabled,
+  } = useContext(StoreContext);
+  return {
+    themeMode,
+    setThemeMode,
+    dark,
+    effectsEnabled,
+    setEffectsEnabled,
+    sendSoundEnabled,
+    setSendSoundEnabled,
+  };
 }

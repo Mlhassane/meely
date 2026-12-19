@@ -1,18 +1,24 @@
 
 import {
   useEffect,
-  useRef,
   useState,
   type ComponentType,
 } from 'react';
 import {
-  Animated,
   Modal,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import Animated, {
+  interpolate,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useReduceMotion } from '../hooks/useReduceMotion';
 import { DURATION, EASE, SPRING } from '../utils/motion';
@@ -44,51 +50,48 @@ export function ActionSheet({
   const reduce = useReduceMotion();
 
   const [rendered, setRendered] = useState(false);
-  const progress = useRef(new Animated.Value(0)).current;
+  const progress = useSharedValue(0);
 
   useEffect(() => {
     if (visible) {
       setRendered(true);
 
       if (reduce) {
-        progress.setValue(1);
+        progress.value = 1;
         return;
       }
 
-      Animated.spring(progress, {
-        toValue: 1,
-        useNativeDriver: true,
-        ...SPRING,
-      }).start();
+      progress.value = withSpring(1, SPRING);
     } else {
       if (reduce) {
-        progress.setValue(0);
+        progress.value = 0;
         setRendered(false);
         return;
       }
 
-      Animated.timing(progress, {
-        toValue: 0,
-        duration: DURATION.fast,
-        easing: EASE.inOut,
-        useNativeDriver: true,
-      }).start(({ finished }) => {
-        if (finished) setRendered(false);
-      });
+      progress.value = withTiming(
+        0,
+        { duration: DURATION.fast, easing: EASE.inOut },
+        finished => {
+          if (finished) runOnJS(setRendered)(false);
+        },
+      );
     }
   }, [visible, reduce, progress]);
 
+  const backdropStyle = useAnimatedStyle(() => ({
+    opacity: progress.value,
+  }));
+
+  const sheetStyle = useAnimatedStyle(() => ({
+    transform: [
+      {
+        translateY: interpolate(progress.value, [0, 1], [380, 0]),
+      },
+    ],
+  }));
+
   if (!rendered) return null;
-
-  const backdropOpacity = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, 1],
-  });
-
-  const translateY = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [380, 0],
-  });
 
   return (
     <Modal
@@ -103,10 +106,8 @@ export function ActionSheet({
         <Animated.View
           style={[
             StyleSheet.absoluteFill,
-            {
-              backgroundColor: c.overlay,
-              opacity: backdropOpacity,
-            },
+            backdropStyle,
+            { backgroundColor: c.overlay },
           ]}
         >
           <Pressable
@@ -121,10 +122,10 @@ export function ActionSheet({
         <Animated.View
           style={[
             styles.sheet,
+            sheetStyle,
             {
               backgroundColor: c.surface,
               paddingBottom: insets.bottom + 12,
-              transform: [{ translateY }],
             },
           ]}
         >
