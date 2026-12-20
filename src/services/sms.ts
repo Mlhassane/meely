@@ -37,6 +37,9 @@ interface MeelySmsNative {
   setMuted(threadId: number, muted: boolean): Promise<void>;
   getNotificationPrivate(): Promise<boolean>;
   setNotificationPrivate(value: boolean): Promise<void>;
+  getAppLock(): Promise<boolean>;
+  setAppLock(value: boolean): Promise<void>;
+  authenticateAppLock(): Promise<boolean>;
   getBlockedAddresses(): Promise<string[]>;
   getContacts(): Promise<Contact[]>;
   deleteMessages(ids: number[]): Promise<number>;
@@ -457,6 +460,25 @@ export function setNotificationPrivate(value: boolean): Promise<void> {
 
   demo.notificationPrivate = value;
   return Promise.resolve();
+}
+
+/* Verrou d'app (mode démo : simple mémoire, pas de biométrie). */
+let demoAppLock = false;
+
+export function getAppLock(): Promise<boolean> {
+  return native ? native.getAppLock() : Promise.resolve(demoAppLock);
+}
+
+export function setAppLock(value: boolean): Promise<void> {
+  if (native) return native.setAppLock(value);
+
+  demoAppLock = value;
+  return Promise.resolve();
+}
+
+/** Demande le code/empreinte du téléphone. Résout true si déverrouillé. */
+export function authenticateAppLock(): Promise<boolean> {
+  return native ? native.authenticateAppLock() : Promise.resolve(true);
 }
 
 /** Contacts du carnet d'adresses (nom + numéro). */

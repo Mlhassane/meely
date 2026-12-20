@@ -10,6 +10,7 @@ object SmsStore {
     private const val KEY_BLOCKED = "blocked_addresses"
     private const val KEY_MUTED = "muted_threads"
     private const val KEY_NOTIF_PRIVATE = "notifications_private"
+    private const val KEY_APP_LOCK = "app_lock"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -67,6 +68,16 @@ object SmsStore {
 
     fun setNotificationPrivate(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean(KEY_NOTIF_PRIVATE, value).apply()
+    }
+
+    /* ----------------------------- Verrou d'app ----------------------------- */
+
+    /** Verrouillage de meely par le code/empreinte du téléphone ? */
+    fun appLock(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_APP_LOCK, false)
+
+    fun setAppLock(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_APP_LOCK, value).apply()
     }
 
     /** Garde les 9 derniers chiffres : compare « +33 6… » et « 06… ». */

@@ -22,6 +22,7 @@ import {
   Info,
   ArchiveRestore,
   BellOff,
+  Lock,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -29,6 +30,7 @@ import { IconButton } from '../components/IconButton';
 import { Segmented } from '../components/Segmented';
 
 import {
+  getAppLock,
   getBlockedAddresses,
   getNotificationPrivate,
   hasSmsPermissions,
@@ -36,6 +38,7 @@ import {
   loadConversations,
   requestDefaultSmsRole,
   requestSmsPermissions,
+  setAppLock,
   setArchived,
   setBlocked,
   setNotificationPrivate,
@@ -78,11 +81,15 @@ export function SettingsScreen({ onBack }: Props) {
   const [aiKeyFeedback, setAiKeyFeedback] = useState<string | null>(null);
   const [aiKeyFeedbackError, setAiKeyFeedbackError] = useState(false);
   const [notifPrivate, setNotifPrivate] = useState(false);
+  const [appLock, setAppLockState] = useState(false);
 
   useEffect(() => {
     let alive = true;
     getNotificationPrivate().then(value => {
       if (alive) setNotifPrivate(value);
+    });
+    getAppLock().then(value => {
+      if (alive) setAppLockState(value);
     });
     return () => {
       alive = false;
@@ -94,6 +101,11 @@ export function SettingsScreen({ onBack }: Props) {
     setNotificationPrivate(value).catch(() =>
       setNotifPrivate(!value),
     );
+  };
+
+  const toggleAppLock = (value: boolean) => {
+    setAppLockState(value);
+    setAppLock(value).catch(() => setAppLockState(!value));
   };
 
   useEffect(() => {
@@ -554,6 +566,29 @@ export function SettingsScreen({ onBack }: Props) {
             <Text style={[styles.settingHint, { color: c.muted }]}>
               Sur l’écran verrouillé, la notification affiche seulement
               « Nouveau message » au lieu du texte reçu.
+            </Text>
+          </View>
+        ) : null}
+
+        {Platform.OS === 'android' ? (
+          <View style={[styles.card, { backgroundColor: c.surface }]}>
+            <View style={styles.settingRow}>
+              <View style={styles.settingLeft}>
+                <Lock size={18} color={c.muted} />
+                <Text style={[styles.rowTitle, { color: c.text }]}>
+                  Verrouiller meely
+                </Text>
+              </View>
+              <Switch
+                value={appLock}
+                onValueChange={toggleAppLock}
+                trackColor={{ false: c.outline, true: c.accent }}
+                accessibilityLabel="Verrouiller meely avec le code du téléphone"
+              />
+            </View>
+            <Text style={[styles.settingHint, { color: c.muted }]}>
+              L’app se verrouille quand tu la quittes : code, schéma ou
+              empreinte du téléphone pour revenir.
             </Text>
           </View>
         ) : null}

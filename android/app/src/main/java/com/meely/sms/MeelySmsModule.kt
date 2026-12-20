@@ -49,6 +49,7 @@ class MeelySmsModule(private val reactContext: ReactApplicationContext) :
     companion object {
         private const val REQUEST_PERMISSIONS = 4277
         private const val REQUEST_ROLE = 4278
+        private const val REQUEST_APP_LOCK = 4279
         private val executor = Executors.newSingleThreadExecutor()
 
         private val SMS_PERMISSIONS = arrayOf(
@@ -86,6 +87,7 @@ class MeelySmsModule(private val reactContext: ReactApplicationContext) :
 
     private var permissionPromise: Promise? = null
     private var rolePromise: Promise? = null
+    private var appLockPromise: Promise? = null
     private var activeMessageSound: MediaPlayer? = null
 
     private val activityListener = object : BaseActivityEventListener() {
@@ -95,6 +97,12 @@ class MeelySmsModule(private val reactContext: ReactApplicationContext) :
             resultCode: Int,
             data: Intent?,
         ) {
+            if (requestCode == REQUEST_APP_LOCK) {
+                val promise = appLockPromise ?: return
+                appLockPromise = null
+                promise.resolve(resultCode == Activity.RESULT_OK)
+                return
+            }
             if (requestCode != REQUEST_ROLE) return
             val promise = rolePromise ?: return
             rolePromise = null
@@ -117,6 +125,8 @@ class MeelySmsModule(private val reactContext: ReactApplicationContext) :
         permissionPromise = null
         rolePromise?.resolve(false)
         rolePromise = null
+        appLockPromise?.resolve(false)
+        appLockPromise = null
         activeMessageSound?.release()
         activeMessageSound = null
         super.invalidate()
@@ -679,6 +689,56 @@ class MeelySmsModule(private val reactContext: ReactApplicationContext) :
     fun setNotificationPrivate(value: Boolean, promise: Promise) {
         SmsStore.setNotificationPrivate(reactContext, value)
         promise.resolve(null)
+    }
+
+    /* ------------------------------- Verrou d'app -------------------------------- */
+
+    @ReactMethod
+    fun getAppLock(promise: Promise) {
+        promise.resolve(SmsStore.appLock(reactContext))
+    }
+
+    @ReactMethod
+    fun setAppLock(value: Boolean, promise: Promise) {
+        SmsStore.setAppLock(reactContext, value)
+        promise.resolve(null)
+    }
+
+    /** Demande le code/empreinte/biométrie du téléphone pour déverrouiller meely. */
+    @ReactMethod
+    fun authenticateAppLock(promise: Promise) {
+        val activity = reactContext.currentActivity
+        if (activity == null) {
+            promise.resolve(false)
+            return
+        }
+
+        val keyguard = reactContext.getSystemService(android.app.KeyguardManager::class.java)
+
+        if (keyguard == null || !keyguard.isDeviceSecure) {
+            promise.reject(
+                "E_NO_CREDENTIALS",
+                "Aucun verrouillage d'écran configuré sur le téléphone",
+            )
+            return
+        }
+
+        appLockPromise?.resolve(false)
+        appLockPromise = promise
+
+        @Suppress("DEPRECATION")
+        val intent = keyguard.createConfirmDeviceCredentialIntent(
+            "Déverrouiller meely",
+            "Confirme ton identité pour accéder aux messages",
+        )
+
+        if (intent == null) {
+            appLockPromise = null
+            promise.resolve(false)
+            return
+        }
+
+        activity.startActivityForResult(intent, REQUEST_APP_LOCK)
     }
 
     @ReactMethod
