@@ -232,6 +232,7 @@ class MeelySmsModule(private val reactContext: ReactApplicationContext) :
         val archived = SmsStore.archivedThreads(reactContext)
         val pinned = SmsStore.pinnedThreads(reactContext)
         val blocked = SmsStore.blockedAddresses(reactContext)
+        val muted = SmsStore.mutedThreads(reactContext)
         val latest = LinkedHashMap<Long, WritableMap>()
         val unread = HashMap<Long, Int>()
 
@@ -273,6 +274,7 @@ class MeelySmsModule(private val reactContext: ReactApplicationContext) :
                     map.putInt("unreadCount", 0)
                     map.putBoolean("archived", archived.contains(threadId.toString()))
                     map.putBoolean("pinned", pinned.contains(threadId.toString()))
+                    map.putBoolean("muted", muted.contains(threadId.toString()))
                     map.putBoolean("blocked", blocked.any { SmsStore.sameNumber(it, address) })
                     latest[threadId] = map
                 }
@@ -591,6 +593,23 @@ class MeelySmsModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun setBlocked(address: String, blocked: Boolean, promise: Promise) {
         SmsStore.setBlocked(reactContext, address, blocked)
+        promise.resolve(null)
+    }
+
+    @ReactMethod
+    fun setMuted(threadId: Double, muted: Boolean, promise: Promise) {
+        SmsStore.setMuted(reactContext, threadId.toLong(), muted)
+        promise.resolve(null)
+    }
+
+    @ReactMethod
+    fun getNotificationPrivate(promise: Promise) {
+        promise.resolve(SmsStore.notificationPrivate(reactContext))
+    }
+
+    @ReactMethod
+    fun setNotificationPrivate(value: Boolean, promise: Promise) {
+        SmsStore.setNotificationPrivate(reactContext, value)
         promise.resolve(null)
     }
 

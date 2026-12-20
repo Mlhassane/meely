@@ -8,6 +8,8 @@ object SmsStore {
     private const val KEY_ARCHIVED = "archived_threads"
     private const val KEY_PINNED = "pinned_threads"
     private const val KEY_BLOCKED = "blocked_addresses"
+    private const val KEY_MUTED = "muted_threads"
+    private const val KEY_NOTIF_PRIVATE = "notifications_private"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -42,6 +44,30 @@ object SmsStore {
 
     fun isBlocked(context: Context, address: String): Boolean =
         blockedAddresses(context).any { sameNumber(it, address) }
+
+    /* ------------------------------ Sourdine ------------------------------ */
+
+    fun mutedThreads(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_MUTED, emptySet()) ?: emptySet()
+
+    fun setMuted(context: Context, threadId: Long, muted: Boolean) {
+        val current = mutedThreads(context).toMutableSet()
+        if (muted) current.add(threadId.toString()) else current.remove(threadId.toString())
+        prefs(context).edit().putStringSet(KEY_MUTED, current).apply()
+    }
+
+    fun isMuted(context: Context, threadId: Long): Boolean =
+        mutedThreads(context).contains(threadId.toString())
+
+    /* ------------------- Confidentialité des notifications ------------------- */
+
+    /** Contenu masqué sur l'écran verrouillé ? */
+    fun notificationPrivate(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_NOTIF_PRIVATE, false)
+
+    fun setNotificationPrivate(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_NOTIF_PRIVATE, value).apply()
+    }
 
     /** Garde les 9 derniers chiffres : compare « +33 6… » et « 06… ». */
     private fun normalize(address: String): String =

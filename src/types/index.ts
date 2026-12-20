@@ -36,6 +36,8 @@ export interface Conversation {
   unreadCount: number;
   archived: boolean;
   pinned?: boolean;
+  /** Notifications de ce fil coupées. */
+  muted?: boolean;
   blocked: boolean;
 }
 

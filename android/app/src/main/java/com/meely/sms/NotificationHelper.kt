@@ -97,6 +97,9 @@ object NotificationHelper {
         body: String,
         threadId: Long,
     ) {
+        // Fil en sourdine : pas de notification (l'interface se met à jour quand même).
+        if (SmsStore.isMuted(context, threadId)) return
+
         ensureChannel(context)
 
         val displayName = name ?: address
@@ -164,6 +167,23 @@ object NotificationHelper {
             .setAllowGeneratedReplies(true)
             .build()
 
+        // Marquer la conversation comme lue sans ouvrir l'app.
+        val markReadIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = NotificationActionReceiver.ACTION_MARK_READ
+            putExtra(NotificationActionReceiver.EXTRA_THREAD_ID, threadId)
+        }
+        val markReadPending = PendingIntent.getBroadcast(
+            context,
+            threadId.toInt() + 7,
+            markReadIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val markReadAction = NotificationCompat.Action.Builder(
+            R.drawable.ic_message,
+            "Marquer comme lu",
+            markReadPending,
+        ).build()
+
         // Tap/expansion de la bulle : BubbleActivity embarquée, même écran RN.
         val bubbleIntent = Intent(context, BubbleActivity::class.java).apply {
             putExtra("threadId", threadId)
@@ -194,9 +214,25 @@ object NotificationHelper {
             .setContentText(displayBody)
             .setContentIntent(contentPending)
             .addAction(replyAction)
+            .addAction(markReadAction)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+
+        // Contenu masqué sur l'écran verrouillé si l'utilisateur l'a demandé :
+        // la version publique n'affiche ni expéditeur ni message.
+        if (SmsStore.notificationPrivate(context)) {
+            builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            builder.setPublicVersion(
+                NotificationCompat.Builder(context, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_message)
+                    .setContentTitle("meely")
+                    .setContentText("Nouveau message")
+                    .build(),
+            )
+        } else {
+            builder.setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val bubbleMetadata = NotificationCompat.BubbleMetadata.Builder()

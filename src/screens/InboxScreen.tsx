@@ -31,6 +31,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import {
   Ban,
+  Bell,
+  BellOff,
   MailOpen,
   Pin,
   PinOff,
@@ -63,6 +65,7 @@ import {
   sendSms,
   setArchived,
   setBlocked,
+  setMuted,
   setPinned,
   smsSupported,
 } from '../services/sms';
@@ -360,6 +363,14 @@ export function InboxScreen({
               },
             ]
           : []),
+        {
+          label: selected.muted ? 'Réactiver le son' : 'Mettre en sourdine',
+          icon: selected.muted ? Bell : BellOff,
+          onPress: () =>
+            runAction(() =>
+              setMuted(selected.threadId, !selected.muted),
+            ),
+        },
         {
           label: selected.blocked ? 'Débloquer' : 'Bloquer',
           icon: Ban,

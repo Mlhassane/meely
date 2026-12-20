@@ -14,6 +14,8 @@ export interface DemoState {
   messages: Record<number, SmsMessage[]>;
   blocked: Set<string>;
   contacts: Contact[];
+  /** Contenu des notifications masqué ? */
+  notificationPrivate: boolean;
   nextMessageId: number;
   nextThreadId: number;
 }
@@ -144,5 +146,6 @@ export function createDemoState(now = Date.now()): DemoState {
     ],
     nextMessageId,
     nextThreadId: conversations.length + 10,
+    notificationPrivate: false,
   };
 }

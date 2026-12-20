@@ -21,6 +21,7 @@ import {
   Sparkles,
   Info,
   ArchiveRestore,
+  BellOff,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -29,6 +30,7 @@ import { Segmented } from '../components/Segmented';
 
 import {
   getBlockedAddresses,
+  getNotificationPrivate,
   hasSmsPermissions,
   isDefaultSmsApp,
   loadConversations,
@@ -36,6 +38,7 @@ import {
   requestSmsPermissions,
   setArchived,
   setBlocked,
+  setNotificationPrivate,
   smsSupported,
 } from '../services/sms';
 
@@ -74,6 +77,24 @@ export function SettingsScreen({ onBack }: Props) {
   const [aiKeySaving, setAiKeySaving] = useState(false);
   const [aiKeyFeedback, setAiKeyFeedback] = useState<string | null>(null);
   const [aiKeyFeedbackError, setAiKeyFeedbackError] = useState(false);
+  const [notifPrivate, setNotifPrivate] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    getNotificationPrivate().then(value => {
+      if (alive) setNotifPrivate(value);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const toggleNotifPrivate = (value: boolean) => {
+    setNotifPrivate(value);
+    setNotificationPrivate(value).catch(() =>
+      setNotifPrivate(!value),
+    );
+  };
 
   useEffect(() => {
     let alive = true;
@@ -510,6 +531,29 @@ export function SettingsScreen({ onBack }: Props) {
             <Text style={[styles.settingHint, { color: c.muted }]}>
             Dans une discussion ouverte, le son accompagne l’envoi et la
             réception. Le volume et le mode silencieux du téléphone s’appliquent.
+            </Text>
+          </View>
+        ) : null}
+
+        {Platform.OS === 'android' ? (
+          <View style={[styles.card, { backgroundColor: c.surface }]}>
+            <View style={styles.settingRow}>
+              <View style={styles.settingLeft}>
+                <BellOff size={18} color={c.muted} />
+                <Text style={[styles.rowTitle, { color: c.text }]}>
+                  Masquer le contenu des notifications
+                </Text>
+              </View>
+              <Switch
+                value={notifPrivate}
+                onValueChange={toggleNotifPrivate}
+                trackColor={{ false: c.outline, true: c.accent }}
+                accessibilityLabel="Masquer le contenu des notifications sur l’écran verrouillé"
+              />
+            </View>
+            <Text style={[styles.settingHint, { color: c.muted }]}>
+              Sur l’écran verrouillé, la notification affiche seulement
+              « Nouveau message » au lieu du texte reçu.
             </Text>
           </View>
         ) : null}

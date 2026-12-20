@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Pin } from 'lucide-react-native';
+import { BellOff, Pin } from 'lucide-react-native';
 import type { Conversation } from '../types';
 import { useTheme } from '../theme';
 import { displayName } from '../utils/phone';
@@ -62,6 +62,9 @@ function ConversationRowBase({ conversation, onPress, onLongPress }: Props) {
         <View style={styles.right}>
           <View style={styles.timeRow}>
             {conversation.pinned ? <Pin size={11} color={c.muted} /> : null}
+            {conversation.muted ? (
+              <BellOff size={11} color={c.muted} />
+            ) : null}
             <Text style={[styles.time, { color: c.muted }]}>
               {formatListTime(conversation.date)}
             </Text>

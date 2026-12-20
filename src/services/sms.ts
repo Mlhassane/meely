@@ -34,6 +34,9 @@ interface MeelySmsNative {
   setArchived(threadId: number, archived: boolean): Promise<void>;
   setPinned(threadId: number, pinned: boolean): Promise<void>;
   setBlocked(address: string, blocked: boolean): Promise<void>;
+  setMuted(threadId: number, muted: boolean): Promise<void>;
+  getNotificationPrivate(): Promise<boolean>;
+  setNotificationPrivate(value: boolean): Promise<void>;
   getBlockedAddresses(): Promise<string[]>;
   getContacts(): Promise<Contact[]>;
   deleteMessages(ids: number[]): Promise<number>;
@@ -422,6 +425,38 @@ export function getBlockedAddresses(): Promise<string[]> {
   return native
     ? native.getBlockedAddresses()
     : Promise.resolve([...demo.blocked]);
+}
+
+/** Coupe (ou rétablit) les notifications d'une conversation. */
+export function setMuted(
+  threadId: number,
+  muted: boolean,
+): Promise<void> {
+  if (native) {
+    return native.setMuted(threadId, muted).then(() => {
+      const conv = conversationsCache?.find(c => c.threadId === threadId);
+      if (conv) conv.muted = muted;
+    });
+  }
+
+  const conv = demo.conversations.find(c => c.threadId === threadId);
+  if (conv) conv.muted = muted;
+
+  return Promise.resolve();
+}
+
+/** Contenu des notifications masqué sur l'écran verrouillé ? */
+export function getNotificationPrivate(): Promise<boolean> {
+  return native
+    ? native.getNotificationPrivate()
+    : Promise.resolve(demo.notificationPrivate);
+}
+
+export function setNotificationPrivate(value: boolean): Promise<void> {
+  if (native) return native.setNotificationPrivate(value);
+
+  demo.notificationPrivate = value;
+  return Promise.resolve();
 }
 
 /** Contacts du carnet d'adresses (nom + numéro). */
