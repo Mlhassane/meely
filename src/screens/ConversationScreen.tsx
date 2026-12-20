@@ -6,7 +6,9 @@ import {
   FlatList,
   Keyboard,
   Linking,
+  PanResponder,
   Pressable,
+  Share,
   StyleSheet,
   Text,
   View,
@@ -17,9 +19,12 @@ import { BlurView } from '@react-native-community/blur';
 import {
   ChevronLeft,
   ChevronRight,
+  Copy,
   MessageSquare,
   Phone,
+  Share2,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -44,6 +49,7 @@ import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { useReduceMotion } from '../hooks/useReduceMotion';
 import {
   copyTextToClipboard,
+  deleteMessages,
   getCachedMessages,
   isMessagesCacheFresh,
   loadMessagesPage,
@@ -62,6 +68,7 @@ import {
   loadThreadTextSizes,
   saveDraft,
   saveThreadColor,
+  saveThreadTextSize,
   threadStorageKey,
 } from '../services/storage';
 import { useTheme } from '../theme';
@@ -85,6 +92,8 @@ interface Props {
   threadId: number;
   address: string;
   contactName?: string;
+  /** Message à mettre en évidence à l'ouverture (résultat de recherche). */
+  focusMessageId?: number;
   onBack: () => void;
   onOpenSettings: () => void;
   onThreadCreated: (threadId: number) => void;
@@ -526,6 +535,7 @@ export function ConversationScreen({
   threadId,
   address,
   contactName,
+  focusMessageId,
   onBack,
   onOpenSettings,
   onThreadCreated,
@@ -576,6 +586,15 @@ export function ConversationScreen({
   const [pendingReactions, setPendingReactions] = useState<
     Record<number, ReactionKey | null>
   >({});
+  // Message mis en évidence après un saut depuis la recherche.
+  const [highlightId, setHighlightId] = useState<number | null>(null);
+  // Messages échoués renvoyés avec succès : masqués localement en attendant
+  // qu'une API native puisse les supprimer du fournisseur SMS.
+  const [hiddenIds, setHiddenIds] = useState<Set<number>>(() => new Set());
+  // Mode sélection multiple (entré depuis le menu d'une bulle).
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(
+    () => new Set(),
+  );
 
   const name = displayName(contactName, address);
 
@@ -732,6 +751,60 @@ export function ConversationScreen({
     }
   }, [keyboard.visible]);
 
+  // Zoom pincé sur le texte (deux doigts) : aperçu en direct, puis
+  // accrochage à Petit / Moyen / Grand et sauvegarde par conversation.
+  const textScaleRef = useRef(textScale);
+  textScaleRef.current = textScale;
+
+  const pinchStart = useRef({ distance: 0, scale: 1 });
+  const lastPinchUpdate = useRef(0);
+
+  const pinchResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponderCapture: event =>
+          event.nativeEvent.touches.length === 2,
+        onMoveShouldSetPanResponderCapture: event =>
+          event.nativeEvent.touches.length === 2,
+        onPanResponderGrant: event => {
+          const [a, b] = event.nativeEvent.touches;
+          pinchStart.current = {
+            distance: Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY),
+            scale: textScaleRef.current,
+          };
+        },
+        onPanResponderMove: event => {
+          const touches = event.nativeEvent.touches;
+          if (touches.length !== 2) return;
+
+          const now = Date.now();
+          if (now - lastPinchUpdate.current < 60) return;
+          lastPinchUpdate.current = now;
+
+          const [a, b] = touches;
+          const distance = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
+          const ratio =
+            distance / (pinchStart.current.distance || distance || 1);
+          const next = Math.min(
+            1.4,
+            Math.max(0.8, pinchStart.current.scale * ratio),
+          );
+          setTextScale(next);
+        },
+        onPanResponderRelease: () => {
+          const scale = textScaleRef.current;
+          const size = scale <= 0.95 ? 's' : scale >= 1.08 ? 'l' : 'm';
+
+          setTextScale(size === 's' ? 0.9 : size === 'l' ? 1.15 : 1);
+          saveThreadTextSize(
+            threadStorageKey(threadId, address),
+            size === 'm' ? '' : size,
+          ).catch(() => {});
+        },
+      }),
+    [threadId, address],
+  );
+
   // Envoi du message.
   const send = useCallback(
     async (effect?: MessageEffect, bodyOverride?: string) => {
@@ -842,14 +915,16 @@ export function ConversationScreen({
     // Les SMS de réaction (format MeelyReact) sont masqués et résolus en
     // badges sur leurs messages d'origine.
     const { visible, byId } = extractReactions([
-      ...messages.filter(message => !covered(message)),
+      ...messages.filter(
+        message => !covered(message) && !hiddenIds.has(message.id),
+      ),
       ...outgoing,
     ]);
 
     const chronological = buildConversationItems(visible);
 
     return { items: chronological.reverse(), reactionsById: byId };
-  }, [messages, outgoing]);
+  }, [messages, outgoing, hiddenIds]);
 
   // Une réaction optimiste devient inutile dès que le SMS correspondant
   // est résolu dans l'historique chargé.
@@ -1037,6 +1112,150 @@ export function ConversationScreen({
     [address],
   );
 
+  // Renvoie un message échoué. La réussite masque la bulle d'origine en
+  // local (le fournisseur SMS garde la ligne « failed » tant qu'on n'a pas
+  // d'API native de suppression).
+  const retry = useCallback(
+    (message: SmsMessage) => {
+      if (sending) return;
+
+      setSending(true);
+      sendSms(address, message.body)
+        .then(() => {
+          setHiddenIds(prev => new Set(prev).add(message.id));
+          load();
+        })
+        .catch(() => setError("Le message n'a pas pu être renvoyé."))
+        .finally(() => setSending(false));
+    },
+    [address, sending, load],
+  );
+
+  const copyMessage = useCallback((message: SmsMessage) => {
+    copyTextToClipboard(message.body).catch(() => {});
+  }, []);
+
+  const shareMessage = useCallback((message: SmsMessage) => {
+    Share.share({ message: message.body }).catch(() => {});
+  }, []);
+
+  /* ------------------------- Sélection multiple ------------------------- */
+
+  const selectedMessages = useMemo(
+    () => messages.filter(message => selectedIds.has(message.id)),
+    [messages, selectedIds],
+  );
+
+  const clearSelection = useCallback(() => {
+    setSelectedIds(new Set());
+  }, []);
+
+  const toggleSelected = useCallback((id: number) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const copySelected = () => {
+    const text = selectedMessages.map(message => message.body).join('\n');
+    if (text) copyTextToClipboard(text).catch(() => {});
+    clearSelection();
+  };
+
+  const shareSelected = () => {
+    const text = selectedMessages.map(message => message.body).join('\n');
+    if (text) Share.share({ message: text }).catch(() => {});
+    clearSelection();
+  };
+
+  const deleteSelected = () => {
+    if (selectedIds.size === 0) return;
+
+    const all = [...selectedIds];
+    const idSet = new Set(all);
+    const nativeIds = all.filter(id => id >= 0);
+
+    clearSelection();
+    setOutgoing(prev => prev.filter(message => !idSet.has(message.id)));
+
+    if (nativeIds.length === 0) return;
+
+    deleteMessages(nativeIds)
+      .then(() => {
+        setMessages(prev => {
+          const next = prev.filter(message => !idSet.has(message.id));
+          putMessagesCache(threadId, address, next);
+          return next;
+        });
+      })
+      .catch(() =>
+        setError("Les messages n'ont pas pu être supprimés."),
+      );
+  };
+
+  const deleteMessage = useCallback(
+    (message: SmsMessage) => {
+      // Bulle optimiste pas encore en base : simple retrait local.
+      if (message.id < 0) {
+        setOutgoing(prev => prev.filter(m => m.id !== message.id));
+        return;
+      }
+
+      deleteMessages([message.id])
+        .then(() => {
+          setMessages(prev => {
+            const next = prev.filter(m => m.id !== message.id);
+            putMessagesCache(threadId, address, next);
+            return next;
+          });
+        })
+        .catch(() =>
+          setError("Le message n'a pas pu être supprimé."),
+        );
+    },
+    [threadId, address],
+  );
+
+  // Saut vers un message trouvé dans la recherche : une seule fois, quand
+  // la liste est rendue.
+  const jumpedRef = useRef(false);
+
+  useEffect(() => {
+    if (focusMessageId == null || jumpedRef.current || items.length === 0) {
+      return;
+    }
+
+    const index = items.findIndex(
+      item => item.kind === 'message' && item.message.id === focusMessageId,
+    );
+
+    if (index < 0) return;
+
+    jumpedRef.current = true;
+    pinned.current = false;
+    setHighlightId(focusMessageId);
+
+    requestAnimationFrame(() => {
+      listRef.current?.scrollToIndex({
+        index,
+        viewPosition: 0.5,
+        animated: true,
+      });
+    });
+  }, [focusMessageId, items]);
+
+  // La surbrillance s'éteint toute seule.
+  useEffect(() => {
+    if (highlightId == null) return;
+
+    const timer = setTimeout(() => setHighlightId(null), 2400);
+
+    return () => clearTimeout(timer);
+  }, [highlightId]);
+
   const renderItem = useCallback(
     ({ item }: { item: ConversationItem }) =>
       item.kind === 'day' ? (
@@ -1068,9 +1287,37 @@ export function ConversationScreen({
               : reactionsById.get(item.message.id) ?? null
           }
           onReact={key => handleReact(item.message, key)}
+          onCopy={() => copyMessage(item.message)}
+          onShare={() => shareMessage(item.message)}
+          onRetry={
+            item.message.type === 'failed'
+              ? () => retry(item.message)
+              : undefined
+          }
+          onDelete={() => deleteMessage(item.message)}
+          selectable={selectedIds.size > 0}
+          selected={selectedIds.has(item.message.id)}
+          onToggleSelect={() => toggleSelected(item.message.id)}
+          onSelectMode={() => setSelectedIds(new Set([item.message.id]))}
+          highlight={highlightId != null && item.message.id === highlightId}
         />
       ),
-    [c, reactionsById, pendingReactions, handleReact, bubbleColor, textScale, freshIncomingIds],
+    [
+      c,
+      reactionsById,
+      pendingReactions,
+      handleReact,
+      copyMessage,
+      shareMessage,
+      retry,
+      deleteMessage,
+      highlightId,
+      selectedIds,
+      toggleSelected,
+      bubbleColor,
+      textScale,
+      freshIncomingIds,
+    ],
   );
 
   const suggestions = localSuggestions;
@@ -1088,7 +1335,7 @@ export function ConversationScreen({
       ]}
     >
       {/* Conversation : les messages passent derrière le header */}
-      <View style={styles.body}>
+      <View style={styles.body} {...pinchResponder.panHandlers}>
         {items.length === 0 ? (
           loaded ? (
             <EmptyState
@@ -1119,6 +1366,12 @@ export function ConversationScreen({
             ]}
             onScroll={onScroll}
             scrollEventThrottle={100}
+            onScrollToIndexFailed={info => {
+              listRef.current?.scrollToOffset({
+                offset: info.averageItemLength * info.index,
+                animated: true,
+              });
+            }}
             onContentSizeChange={() => {
               if (pinned.current) {
                 listRef.current?.scrollToOffset({
@@ -1277,6 +1530,62 @@ export function ConversationScreen({
           />
         </View>
       </View>
+
+      {/* Barre de sélection multiple */}
+      {selectedIds.size > 0 ? (
+        <View
+          style={[
+            styles.selectionBar,
+            {
+              top: insets.top + 58,
+              backgroundColor: c.surface,
+              borderColor: c.outline,
+            },
+          ]}
+        >
+          <Pressable
+            onPress={clearSelection}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Annuler la sélection"
+          >
+            <X size={19} color={c.text} />
+          </Pressable>
+
+          <Text style={[styles.selectionCount, { color: c.text }]}>
+            {selectedIds.size}
+          </Text>
+
+          <View style={styles.selectionActions}>
+            <Pressable
+              onPress={copySelected}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Copier les messages"
+            >
+              <Copy size={19} color={c.text} />
+            </Pressable>
+
+            <Pressable
+              onPress={shareSelected}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Transférer les messages"
+            >
+              <Share2 size={19} color={c.text} />
+            </Pressable>
+
+            <Pressable
+              onPress={deleteSelected}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Supprimer les messages"
+            >
+              <Trash2 size={19} color={c.danger} />
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
 
       {screenFx && !reduceMotion ? (
         screenFx.kind === 'confetti' ? (
@@ -1495,8 +1804,35 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
 
-  composerContainer: {
+  selectionBar: {
     position: 'absolute',
+    left: 16,
+    right: 16,
+    zIndex: 30,
+    elevation: 30,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+
+  selectionCount: {
+    fontSize: 15,
+    fontWeight: '700',
+    minWidth: 18,
+  },
+
+  selectionActions: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 24,
+  },
+
+  composerContainer: {position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,

@@ -1,5 +1,5 @@
 import { DeviceEventEmitter, NativeModules, Platform } from 'react-native';
-import type { Conversation, SmsMessage } from '../types';
+import type { Contact, Conversation, SmsMessage } from '../types';
 import { createDemoState } from './demoData';
 import { normalizeAddress, sameAddress } from '../utils/phone';
 import { parseReaction, REACTION_GLYPHS } from '../utils/reactions';
@@ -35,6 +35,9 @@ interface MeelySmsNative {
   setPinned(threadId: number, pinned: boolean): Promise<void>;
   setBlocked(address: string, blocked: boolean): Promise<void>;
   getBlockedAddresses(): Promise<string[]>;
+  getContacts(): Promise<Contact[]>;
+  deleteMessages(ids: number[]): Promise<number>;
+  deleteThread(threadId: number): Promise<number>;
   searchMessages(query: string): Promise<SmsMessage[]>;
   consumeLaunchAddress(): Promise<string | null>;
   consumeBubbleOpen(): Promise<{
@@ -115,6 +118,51 @@ function demoSend(address: string, body: string): number {
   conv.date = message.date;
 
   return conv.threadId;
+}
+
+/** Réaligne l'aperçu d'un fil de démo après une suppression. */
+function demoRefreshConversation(threadId: number) {
+  const conv = demo.conversations.find(c => c.threadId === threadId);
+  if (!conv) return;
+
+  const list = demo.messages[threadId] ?? [];
+  const last = list[list.length - 1];
+
+  if (last) {
+    conv.snippet = last.body;
+    conv.date = last.date;
+  }
+  conv.unreadCount = list.filter(m => m.type === 'inbox' && !m.read).length;
+}
+
+function demoDeleteMessages(ids: number[]): number {
+  const wanted = new Set(ids);
+  let deleted = 0;
+
+  for (const key of Object.keys(demo.messages)) {
+    const threadId = Number(key);
+    const list = demo.messages[threadId] ?? [];
+    const next = list.filter(message => !wanted.has(message.id));
+
+    deleted += list.length - next.length;
+    demo.messages[threadId] = next;
+
+    if (next.length !== list.length) demoRefreshConversation(threadId);
+  }
+
+  return deleted;
+}
+
+function demoDeleteThread(threadId: number): number {
+  const index = demo.conversations.findIndex(c => c.threadId === threadId);
+  if (index < 0) return 0;
+
+  const count = (demo.messages[threadId] ?? []).length;
+
+  demo.conversations.splice(index, 1);
+  delete demo.messages[threadId];
+
+  return count;
 }
 
 /* ------------------------------------------------------------------ */
@@ -374,6 +422,40 @@ export function getBlockedAddresses(): Promise<string[]> {
   return native
     ? native.getBlockedAddresses()
     : Promise.resolve([...demo.blocked]);
+}
+
+/** Contacts du carnet d'adresses (nom + numéro). */
+export function getContacts(): Promise<Contact[]> {
+  return native ? native.getContacts() : Promise.resolve(demo.contacts);
+}
+
+/** Supprime des messages par identifiant. Renvoie le nombre supprimé. */
+export function deleteMessages(ids: number[]): Promise<number> {
+  if (native) return native.deleteMessages(ids);
+
+  messagesCache.clear();
+  return Promise.resolve(demoDeleteMessages(ids));
+}
+
+/** Supprime une conversation entière. Renvoie le nombre de messages supprimés. */
+export function deleteThread(threadId: number): Promise<number> {
+  if (!native) {
+    messagesCache.clear();
+    return Promise.resolve(demoDeleteThread(threadId));
+  }
+
+  return native.deleteThread(threadId).then(deleted => {
+    messagesCache.clear();
+
+    if (conversationsCache) {
+      const index = conversationsCache.findIndex(
+        conv => conv.threadId === threadId,
+      );
+      if (index >= 0) conversationsCache.splice(index, 1);
+    }
+
+    return deleted;
+  });
 }
 
 export function searchMessages(query: string): Promise<SmsMessage[]> {

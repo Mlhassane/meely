@@ -15,6 +15,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.Cursor
 import android.os.Build
+import android.provider.ContactsContract
 import android.provider.Telephony
 import android.telephony.SmsManager
 import androidx.core.content.ContextCompat
@@ -24,6 +25,7 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.WritableArray
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
@@ -597,6 +599,83 @@ class MeelySmsModule(private val reactContext: ReactApplicationContext) :
         val result = Arguments.createArray()
         SmsStore.blockedAddresses(reactContext).forEach { result.pushString(it) }
         promise.resolve(result)
+    }
+
+    /* ---------------------------------- Contacts ----------------------------------- */
+
+    /** Contacts du téléphone (nom + numéro), dédoublonnés et triés par nom. */
+    @ReactMethod
+    fun getContacts(promise: Promise) {
+        runAsync(promise) {
+            val result = Arguments.createArray()
+            if (
+                ContextCompat.checkSelfPermission(
+                    reactContext,
+                    Manifest.permission.READ_CONTACTS,
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return@runAsync result
+            }
+            val seen = HashSet<String>()
+            reactContext.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ),
+                null,
+                null,
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} COLLATE NOCASE ASC",
+            )?.use { cursor ->
+                while (cursor.moveToNext() && seen.size < 2000) {
+                    val name = cursor.getString(0) ?: continue
+                    val number = cursor.getString(1) ?: continue
+                    val key = number.filter { it.isDigit() }.takeLast(9)
+                    if (key.isEmpty() || !seen.add(key)) continue
+                    val map = Arguments.createMap()
+                    map.putString("name", name)
+                    map.putString("number", number)
+                    result.pushMap(map)
+                }
+            }
+            result
+        }
+    }
+
+    /* -------------------------------- Suppression ---------------------------------- */
+
+    /** Supprime des messages par identifiant. Renvoie le nombre supprimé. */
+    @ReactMethod
+    fun deleteMessages(ids: ReadableArray, promise: Promise) {
+        runAsync(promise) {
+            val resolver = reactContext.contentResolver
+            var deleted = 0
+            for (i in 0 until ids.size()) {
+                val id = ids.getDouble(i).toLong()
+                deleted += resolver.delete(
+                    Telephony.Sms.CONTENT_URI,
+                    "${Telephony.Sms._ID} = ?",
+                    arrayOf(id.toString()),
+                )
+            }
+            deleted
+        }
+    }
+
+    /** Supprime une conversation entière. Renvoie le nombre de messages supprimés. */
+    @ReactMethod
+    fun deleteThread(threadId: Double, promise: Promise) {
+        runAsync(promise) {
+            val id = threadId.toLong()
+            val deleted = reactContext.contentResolver.delete(
+                Telephony.Sms.CONTENT_URI,
+                "${Telephony.Sms.THREAD_ID} = ?",
+                arrayOf(id.toString()),
+            )
+            SmsStore.setArchived(reactContext, id, false)
+            SmsStore.setPinned(reactContext, id, false)
+            deleted
+        }
     }
 
     /* -------------------------------- Lien sms: entrant ----------------------------- */

@@ -39,6 +39,12 @@ export interface Conversation {
   blocked: boolean;
 }
 
+/** Contact du carnet d'adresses du téléphone. */
+export interface Contact {
+  name: string;
+  number: string;
+}
+
 /** Préférence de thème : suivre le système, ou forcer clair/sombre. */
 export type ThemeMode = 'system' | 'light' | 'dark';
 
@@ -53,6 +59,8 @@ export type Route =
       threadId: number;
       address: string;
       contactName?: string;
+      /** Message à mettre en évidence en ouvrant le fil (résultat de recherche). */
+      focusMessageId?: number;
     }
   | {
       name: 'conversation-settings';

@@ -31,6 +31,7 @@ interface Props {
     threadId: number,
     address: string,
     contactName?: string,
+    messageId?: number,
   ) => void;
 }
 
@@ -89,6 +90,7 @@ export function SearchScreen({
             item.threadId,
             item.address,
             item.contactName,
+            item.id,
           )
         }
         accessibilityLabel={`Ouvrir la conversation avec ${name}`}

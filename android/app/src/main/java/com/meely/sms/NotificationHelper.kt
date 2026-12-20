@@ -16,6 +16,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
+import androidx.core.app.RemoteInput
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -138,6 +139,31 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        // Réponse rapide directement depuis la notification.
+        val replyIntent = Intent(context, ReplyReceiver::class.java).apply {
+            putExtra(ReplyReceiver.EXTRA_ADDRESS, address)
+            putExtra(ReplyReceiver.EXTRA_THREAD_ID, threadId)
+        }
+        val replyPending = PendingIntent.getBroadcast(
+            context,
+            threadId.toInt(),
+            replyIntent,
+            // Mutable : le système doit pouvoir y déposer le texte saisi.
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+        )
+        val replyAction = NotificationCompat.Action.Builder(
+            R.drawable.ic_message,
+            "Répondre",
+            replyPending,
+        )
+            .addRemoteInput(
+                RemoteInput.Builder(ReplyReceiver.KEY_REPLY_TEXT)
+                    .setLabel("Répondre")
+                    .build(),
+            )
+            .setAllowGeneratedReplies(true)
+            .build()
+
         // Tap/expansion de la bulle : BubbleActivity embarquée, même écran RN.
         val bubbleIntent = Intent(context, BubbleActivity::class.java).apply {
             putExtra("threadId", threadId)
@@ -167,6 +193,7 @@ object NotificationHelper {
             .setContentTitle(displayName)
             .setContentText(displayBody)
             .setContentIntent(contentPending)
+            .addAction(replyAction)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)

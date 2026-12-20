@@ -80,6 +80,11 @@ interface Props {
   outgoing?: boolean;
   selected?: ReactionKey | null;
   onSelect: (key: ReactionKey) => void;
+  onCopy?: () => void;
+  onShare?: () => void;
+  onDelete?: () => void;
+  /** Entre en mode sélection multiple depuis cette bulle. */
+  onSelectMode?: () => void;
   onClose: () => void;
   children?: ReactNode;
 }
@@ -103,6 +108,10 @@ export function ReactionPicker({
   outgoing = false,
   selected = null,
   onSelect,
+  onCopy,
+  onShare,
+  onDelete,
+  onSelectMode,
   onClose,
   children,
 }: Props) {
@@ -110,6 +119,14 @@ export function ReactionPicker({
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
 
   if (!visible) return null;
+
+  const actionCount = [onCopy, onShare, onDelete, onSelectMode].filter(
+    Boolean,
+  ).length;
+
+  const hasActions = actionCount > 0;
+  // Deux boutons par ligne au-delà de deux actions.
+  const actionsHeight = hasActions ? (actionCount > 2 ? 74 : 34) : 0;
 
   const preferredLeft = anchor
     ? outgoing
@@ -136,7 +153,7 @@ export function ReactionPicker({
   barTop = clamp(
     barTop,
     MARGIN,
-    screenHeight - BAR_HEIGHT - MARGIN,
+    screenHeight - BAR_HEIGHT - actionsHeight - MARGIN,
   );
 
   return (
@@ -210,6 +227,95 @@ export function ReactionPicker({
             );
           })}
         </View>
+
+        {hasActions ? (
+          <View
+            style={[
+              styles.actions,
+              {
+                left: barLeft,
+                top: barTop + BAR_HEIGHT + 6,
+                width: BAR_WIDTH,
+              },
+            ]}
+          >
+            {onCopy ? (
+              <Pressable
+                onPress={onCopy}
+                accessibilityRole="button"
+                accessibilityLabel="Copier le message"
+                style={({ pressed }) => [
+                  styles.action,
+                  {
+                    backgroundColor: pressed ? c.surfaceAlt : c.surface,
+                    borderColor: c.outline,
+                  },
+                ]}
+              >
+                <Text style={[styles.actionText, { color: c.text }]}>
+                  Copier
+                </Text>
+              </Pressable>
+            ) : null}
+
+            {onShare ? (
+              <Pressable
+                onPress={onShare}
+                accessibilityRole="button"
+                accessibilityLabel="Partager le message"
+                style={({ pressed }) => [
+                  styles.action,
+                  {
+                    backgroundColor: pressed ? c.surfaceAlt : c.surface,
+                    borderColor: c.outline,
+                  },
+                ]}
+              >
+                <Text style={[styles.actionText, { color: c.text }]}>
+                  Partager
+                </Text>
+              </Pressable>
+            ) : null}
+
+            {onDelete ? (
+              <Pressable
+                onPress={onDelete}
+                accessibilityRole="button"
+                accessibilityLabel="Supprimer le message"
+                style={({ pressed }) => [
+                  styles.action,
+                  {
+                    backgroundColor: pressed ? c.surfaceAlt : c.surface,
+                    borderColor: c.outline,
+                  },
+                ]}
+              >
+                <Text style={[styles.actionText, { color: c.danger }]}>
+                  Supprimer
+                </Text>
+              </Pressable>
+            ) : null}
+
+            {onSelectMode ? (
+              <Pressable
+                onPress={onSelectMode}
+                accessibilityRole="button"
+                accessibilityLabel="Sélectionner des messages"
+                style={({ pressed }) => [
+                  styles.action,
+                  {
+                    backgroundColor: pressed ? c.surfaceAlt : c.surface,
+                    borderColor: c.outline,
+                  },
+                ]}
+              >
+                <Text style={[styles.actionText, { color: c.text }]}>
+                  Sélectionner
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
       </View>
     </Modal>
   );
@@ -244,6 +350,37 @@ const styles = StyleSheet.create({
     borderRadius: BUTTON / 2,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+
+  actions: {
+    position: 'absolute',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+
+  action: {
+    flexGrow: 1,
+    flexBasis: '45%',
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: RADIUS.full,
+    borderWidth: StyleSheet.hairlineWidth,
+    shadowColor: '#000000',
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    shadowOffset: {
+      width: 0,
+      height: 2,
+    },
+    elevation: 4,
+  },
+
+  actionText: {
+    fontSize: 13,
+    fontWeight: '600',
+    letterSpacing: -0.1,
   },
 
   glyph: {

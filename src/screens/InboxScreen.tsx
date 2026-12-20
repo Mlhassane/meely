@@ -10,6 +10,7 @@ import {
 } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   AppState,
   Platform,
   Pressable,
@@ -30,12 +31,14 @@ import Animated, {
 } from 'react-native-reanimated';
 import {
   Ban,
+  MailOpen,
   Pin,
   PinOff,
   Inbox,
   Plus,
   Search,
   Settings,
+  Trash2,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheet, type SheetAction } from '../components/ActionSheet';
@@ -44,16 +47,21 @@ import { ConversationRow } from '../components/ConversationRow';
 import { EmptyState } from '../components/EmptyState';
 import { IconButton } from '../components/IconButton';
 import { PressableScale } from '../components/PressableScale';
+import { SwipeableRow } from '../components/SwipeableRow';
 import { useReduceMotion } from '../hooks/useReduceMotion';
 import {
+  deleteThread,
   getCachedConversations,
   hasSmsPermissions,
   hydrateConversations,
   isDefaultSmsApp,
   loadConversations,
+  markRead,
   onSmsReceived,
   requestDefaultSmsRole,
   requestSmsPermissions,
+  sendSms,
+  setArchived,
   setBlocked,
   setPinned,
   smsSupported,
@@ -342,6 +350,16 @@ export function InboxScreen({
               setPinned(selected.threadId, !selected.pinned),
             ),
         },
+        ...(selected.unreadCount > 0
+          ? [
+              {
+                label: 'Marquer comme lu',
+                icon: MailOpen,
+                onPress: () =>
+                  runAction(() => markRead(selected.threadId)),
+              },
+            ]
+          : []),
         {
           label: selected.blocked ? 'Débloquer' : 'Bloquer',
           icon: Ban,
@@ -350,6 +368,37 @@ export function InboxScreen({
             runAction(() =>
               setBlocked(selected.address, !selected.blocked),
             ),
+        },
+        {
+          label: 'Supprimer',
+          icon: Trash2,
+          destructive: true,
+          onPress: () => {
+            const target = selected;
+            setSelected(null);
+            Alert.alert(
+              'Supprimer la conversation ?',
+              `Tous les messages avec ${
+                target.contactName || target.address
+              } seront définitivement supprimés.`,
+              [
+                { text: 'Annuler', style: 'cancel' },
+                {
+                  text: 'Supprimer',
+                  style: 'destructive',
+                  onPress: () => {
+                    deleteThread(target.threadId)
+                      .then(() => refresh())
+                      .catch(() =>
+                        setError(
+                          'La conversation n’a pas pu être supprimée.',
+                        ),
+                      );
+                  },
+                },
+              ],
+            );
+          },
         },
       ]
     : [];
@@ -406,14 +455,25 @@ export function InboxScreen({
   const renderItem = useCallback(
     ({ item, index }: { item: Conversation; index: number }) => (
       <RowEntrance index={index}>
-        <ConversationRow
-          conversation={item}
-          onPress={handleOpen}
-          onLongPress={handleLongPress}
-        />
+        <SwipeableRow
+          enabled={!item.blocked}
+          onArchive={() =>
+            setArchived(item.threadId, true)
+              .then(() => refresh())
+              .catch(() =>
+                setError("La conversation n'a pas pu être archivée."),
+              )
+          }
+        >
+          <ConversationRow
+            conversation={item}
+            onPress={handleOpen}
+            onLongPress={handleLongPress}
+          />
+        </SwipeableRow>
       </RowEntrance>
     ),
-    [handleOpen, handleLongPress],
+    [handleOpen, handleLongPress, refresh],
   );
 
   // Animations dérivées
@@ -612,9 +672,35 @@ export function InboxScreen({
       <ComposeModal
         visible={composeOpen}
         onClose={() => setComposeOpen(false)}
-        onSubmit={address => {
+        onSubmit={async (addresses, body) => {
           setComposeOpen(false);
-          onOpenConversation(-1, address);
+
+          let failed = 0;
+          let first: { threadId: number; address: string } | null = null;
+
+          for (const address of addresses) {
+            try {
+              const threadId = await sendSms(address, body);
+              if (!first) first = { threadId, address };
+            } catch {
+              failed++;
+            }
+          }
+
+          if (failed > 0) {
+            setError(
+              failed === 1
+                ? "1 message n'a pas pu être envoyé."
+                : `${failed} messages n'ont pas pu être envoyés.`,
+            );
+          }
+
+          refresh();
+
+          // Un seul destinataire : on ouvre sa conversation pour voir l'envoi.
+          if (addresses.length === 1 && first) {
+            onOpenConversation(first.threadId, first.address);
+          }
         }}
       />
     </View>

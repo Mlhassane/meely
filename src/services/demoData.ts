@@ -1,4 +1,4 @@
-import type { Conversation, SmsMessage } from '../types';
+import type { Contact, Conversation, SmsMessage } from '../types';
 
 /**
  * Données de démonstration : utilisées sur iOS (les SMS réels sont
@@ -13,6 +13,7 @@ export interface DemoState {
   conversations: Conversation[];
   messages: Record<number, SmsMessage[]>;
   blocked: Set<string>;
+  contacts: Contact[];
   nextMessageId: number;
   nextThreadId: number;
 }
@@ -133,6 +134,14 @@ export function createDemoState(now = Date.now()): DemoState {
     conversations,
     messages,
     blocked: new Set<string>(),
+    contacts: [
+      { name: 'Maman', number: '06 12 34 56 78' },
+      { name: 'Léa', number: '07 98 76 54 32' },
+      { name: 'Hugo', number: '06 44 22 11 00' },
+      { name: 'Papa', number: '06 78 90 12 34' },
+      { name: 'Sarah', number: '07 11 22 33 44' },
+      { name: 'Karim', number: '06 55 66 77 88' },
+    ],
     nextMessageId,
     nextThreadId: conversations.length + 10,
   };

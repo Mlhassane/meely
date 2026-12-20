@@ -1,13 +1,23 @@
 
-import { useEffect, useState } from 'react';
 import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+} from 'react';
+import {
+  FlatList,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   interpolate,
   runOnJS,
@@ -16,33 +26,62 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import { ArrowUp, Plus, X } from 'lucide-react-native';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { useReduceMotion } from '../hooks/useReduceMotion';
+import { getContacts } from '../services/sms';
 import { DURATION, EASE, SPRING } from '../utils/motion';
+import { formatPhone, sameAddress } from '../utils/phone';
 import { RADIUS, useTheme } from '../theme';
+import type { Contact } from '../types';
+import { Avatar } from './Avatar';
+
+interface Recipient {
+  number: string;
+  name?: string;
+}
 
 interface Props {
   visible: boolean;
   onClose: () => void;
-  onSubmit: (address: string) => void;
+  /** Destinataires retenus et texte à envoyer. */
+  onSubmit: (addresses: string[], body: string) => void;
 }
 
-/** Fenêtre minimaliste pour démarrer une nouvelle conversation. */
+/** Nombre minimal de chiffres pour considérer un numéro plausible. */
+const MIN_DIGITS = 6;
+
+/** Page de composition : contacts, numéro manuel et envoi multiple. */
 export function ComposeModal({
   visible,
   onClose,
   onSubmit,
 }: Props) {
   const c = useTheme();
+  const insets = useSafeAreaInsets();
   const reduce = useReduceMotion();
+  const keyboard = useKeyboardHeight();
 
   const [rendered, setRendered] = useState(false);
-  const [address, setAddress] = useState('');
+  const [query, setQuery] = useState('');
+  const [recipients, setRecipients] = useState<Recipient[]>([]);
+  const [body, setBody] = useState('');
+  const [contacts, setContacts] = useState<Contact[]>([]);
+
+  const addressInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+
   const progress = useSharedValue(0);
 
   useEffect(() => {
     if (visible) {
-      setAddress('');
+      setQuery('');
+      setRecipients([]);
+      setBody('');
       setRendered(true);
+
+      getContacts()
+        .then(setContacts)
+        .catch(() => setContacts([]));
 
       if (reduce) {
         progress.value = 1;
@@ -67,200 +106,469 @@ export function ComposeModal({
     }
   }, [visible, reduce, progress]);
 
-  const backdropStyle = useAnimatedStyle(() => ({
-    opacity: progress.value,
-  }));
-
-  const cardStyle = useAnimatedStyle(() => ({
+  const pageStyle = useAnimatedStyle(() => ({
     opacity: progress.value,
     transform: [
       {
-        scale: interpolate(progress.value, [0, 1], [0.96, 1]),
+        translateY: interpolate(progress.value, [0, 1], [42, 0]),
       },
     ],
   }));
 
-  if (!rendered) return null;
+  // Android edge-to-edge : la fenêtre ne se redimensionne plus avec le
+  // clavier, on compense nous-mêmes (même approche que la conversation).
+  const keyboardStyle = useAnimatedStyle(() => ({
+    paddingBottom: keyboard.height.value,
+  }));
 
-  const valid = address.replace(/\D/g, '').length >= 3;
+  const digits = query.replace(/\D/g, '');
+
+  // Le numéro saisi correspond-il à un contact connu ?
+  const knownContact = useMemo(
+    () =>
+      digits.length >= MIN_DIGITS
+        ? contacts.find(contact => sameAddress(contact.number, query))
+        : undefined,
+    [contacts, digits, query],
+  );
+
+  const canAddNumber =
+    digits.length >= MIN_DIGITS &&
+    !recipients.some(recipient => sameAddress(recipient.number, query));
+
+  const filteredContacts = useMemo(() => {
+    const text = query.trim().toLowerCase();
+
+    return contacts
+      .filter(contact => {
+        if (
+          recipients.some(recipient =>
+            sameAddress(recipient.number, contact.number),
+          )
+        ) {
+          return false;
+        }
+        if (!text) return true;
+
+        return (
+          contact.name.toLowerCase().includes(text) ||
+          (digits.length > 0 &&
+            contact.number.replace(/\D/g, '').includes(digits))
+        );
+      });
+  }, [contacts, query, digits, recipients]);
+
+  const addRecipient = (number: string, name?: string) => {
+    const trimmed = number.trim();
+    if (!trimmed) return;
+
+    if (!recipients.some(recipient => sameAddress(recipient.number, trimmed))) {
+      setRecipients(prev => [...prev, { number: trimmed, name }]);
+    }
+    setQuery('');
+    addressInputRef.current?.focus();
+  };
+
+  const removeRecipient = (number: string) => {
+    setRecipients(prev =>
+      prev.filter(recipient => !sameAddress(recipient.number, number)),
+    );
+  };
+
+  const canSend = recipients.length > 0 && body.trim().length > 0;
+
+  const submit = () => {
+    if (!canSend) return;
+    onSubmit(recipients.map(recipient => recipient.number), body.trim());
+  };
+
+  if (!rendered) return null;
 
   return (
     <Modal
       visible={rendered}
-      transparent
       animationType="none"
       onRequestClose={onClose}
       statusBarTranslucent
     >
-      <View style={styles.backdrop}>
-        {/* Fond */}
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={[styles.page, { backgroundColor: c.bg }]}
+      >
         <Animated.View
           style={[
-            StyleSheet.absoluteFill,
-            backdropStyle,
-            { backgroundColor: c.overlay },
+            styles.pageInner,
+            pageStyle,
+            keyboardStyle,
+            { paddingTop: insets.top + 6 },
           ]}
         >
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={onClose}
-            accessibilityRole="button"
-            accessibilityLabel="Fermer"
-          />
-        </Animated.View>
-
-        {/* Fenêtre */}
-        <Animated.View
-          style={[
-            styles.card,
-            cardStyle,
-            { backgroundColor: c.surface },
-          ]}
-        >
-          <View style={styles.heading}>
-            <Text style={[styles.title, { color: c.text }]}>
-              Nouveau message
-            </Text>
-
-            <Text style={[styles.subtitle, { color: c.muted }]}>
-              Saisis un numéro pour commencer une conversation.
-            </Text>
-          </View>
-
-          <TextInput
-            value={address}
-            onChangeText={setAddress}
-            placeholder="Numéro de téléphone"
-            placeholderTextColor={c.muted}
-            keyboardType="phone-pad"
-            autoFocus
-            style={[
-              styles.input,
-              {
-                backgroundColor: c.surfaceAlt,
-                color: c.text,
-                borderColor: c.outline,
-              },
-            ]}
-            accessibilityLabel="Numéro de téléphone"
-          />
-
-          <View style={styles.row}>
+          {/* En-tête */}
+          <View style={styles.header}>
             <Pressable
               onPress={onClose}
               accessibilityRole="button"
               accessibilityLabel="Annuler"
-              style={({ pressed }) => [
-                styles.button,
-                styles.cancelButton,
-                {
-                  backgroundColor: c.surfaceAlt,
-                  opacity: pressed ? 0.7 : 1,
-                },
-              ]}
+              hitSlop={10}
             >
-              <Text style={[styles.cancelText, { color: c.text }]}>
+              <Text style={[styles.cancel, { color: c.accent }]}>
                 Annuler
               </Text>
             </Pressable>
 
-            <Pressable
-              onPress={() => valid && onSubmit(address.trim())}
-              disabled={!valid}
-              accessibilityRole="button"
-              accessibilityLabel="Ouvrir la conversation"
-              style={({ pressed }) => [
-                styles.button,
+            <Text style={[styles.title, { color: c.text }]}>
+              Nouveau message
+            </Text>
+
+            {/* Espace symétrique pour centrer le titre */}
+            <View style={styles.headerSpacer} />
+          </View>
+
+          {/* Destinataires */}
+          <View
+            style={[
+              styles.recipientsArea,
+              { borderBottomColor: c.outline },
+            ]}
+          >
+            <Text style={[styles.toLabel, { color: c.muted }]}>À :</Text>
+
+            <View style={styles.recipientsContent}>
+              <View style={styles.chipRow}>
+                {recipients.map(recipient => (
+                  <Pressable
+                    key={recipient.number}
+                    onPress={() => removeRecipient(recipient.number)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Retirer ${
+                      recipient.name ?? recipient.number
+                    }`}
+                    style={[
+                      styles.chip,
+                      { backgroundColor: c.accentSoft },
+                    ]}
+                  >
+                    <Text
+                      style={[styles.chipText, { color: c.text }]}
+                      numberOfLines={1}
+                    >
+                      {recipient.name ?? formatPhone(recipient.number)}
+                    </Text>
+                    <X size={13} color={c.text} />
+                  </Pressable>
+                ))}
+              </View>
+
+              <TextInput
+                ref={addressInputRef}
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Contact ou numéro…"
+                placeholderTextColor={c.muted}
+                autoFocus
+                style={[styles.addressInput, { color: c.text }]}
+                accessibilityLabel="Destinataire"
+                onSubmitEditing={() => {
+                  if (canAddNumber) addRecipient(query, knownContact?.name);
+                }}
+                returnKeyType="done"
+              />
+            </View>
+          </View>
+
+          {/* Contacts (virtualisés : le carnet peut être très gros) */}
+          <FlatList
+            style={styles.contactList}
+            data={filteredContacts}
+            keyExtractor={contact => `${contact.name}-${contact.number}`}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            ListHeaderComponent={
+              canAddNumber ? (
+                <Pressable
+                  onPress={() => addRecipient(query, knownContact?.name)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Ajouter ${formatPhone(query)}`}
+                  style={({ pressed }) => [
+                    styles.contactRow,
+                    pressed && { backgroundColor: c.surfaceAlt },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.addIcon,
+                      { backgroundColor: c.accentSoft },
+                    ]}
+                  >
+                    <Plus size={17} color={c.accent} />
+                  </View>
+
+                  <View style={styles.contactInfo}>
+                    <Text
+                      style={[styles.contactName, { color: c.text }]}
+                      numberOfLines={1}
+                    >
+                      {formatPhone(query)}
+                    </Text>
+                    <Text
+                      style={[styles.contactNumber, { color: c.muted }]}
+                      numberOfLines={1}
+                    >
+                      {knownContact
+                        ? knownContact.name
+                        : 'Numéro saisi (non trouvé dans les contacts)'}
+                    </Text>
+                  </View>
+                </Pressable>
+              ) : undefined
+            }
+            ListEmptyComponent={
+              !canAddNumber ? (
+                <Text style={[styles.empty, { color: c.muted }]}>
+                  Aucun contact trouvé. Saisis un numéro pour l’ajouter.
+                </Text>
+              ) : undefined
+            }
+            renderItem={({ item: contact }) => (
+              <Pressable
+                onPress={() => addRecipient(contact.number, contact.name)}
+                accessibilityRole="button"
+                accessibilityLabel={`Ajouter ${contact.name}`}
+                style={({ pressed }) => [
+                  styles.contactRow,
+                  pressed && { backgroundColor: c.surfaceAlt },
+                ]}
+              >
+                <Avatar
+                  name={contact.name}
+                  address={contact.number}
+                  size={38}
+                />
+
+                <View style={styles.contactInfo}>
+                  <Text
+                    style={[styles.contactName, { color: c.text }]}
+                    numberOfLines={1}
+                  >
+                    {contact.name}
+                  </Text>
+                  <Text
+                    style={[styles.contactNumber, { color: c.muted }]}
+                    numberOfLines={1}
+                  >
+                    {formatPhone(contact.number)}
+                  </Text>
+                </View>
+
+                <Plus size={17} color={c.muted} />
+              </Pressable>
+            )}
+          />
+
+          {/* Message + envoi */}
+          <View
+            style={[
+              styles.footer,
+              {
+                paddingBottom: keyboard.visible ? 8 : insets.bottom + 8,
+                borderTopColor: c.outline,
+                backgroundColor: c.bg,
+              },
+            ]}
+          >
+            <TextInput
+              value={body}
+              onChangeText={setBody}
+              placeholder="Message"
+              placeholderTextColor={c.muted}
+              multiline
+              style={[
+                styles.bodyInput,
                 {
-                  backgroundColor: valid ? c.accent : c.surfaceAlt,
-                  opacity: pressed && valid ? 0.8 : 1,
+                  backgroundColor: c.surface,
+                  color: c.text,
+                  borderColor: c.outline,
+                },
+              ]}
+              accessibilityLabel="Message"
+            />
+
+            <Pressable
+              onPress={submit}
+              disabled={!canSend}
+              accessibilityRole="button"
+              accessibilityLabel="Envoyer"
+              style={({ pressed }) => [
+                styles.sendButton,
+                {
+                  backgroundColor: canSend ? c.accent : c.surfaceAlt,
+                  opacity: pressed && canSend ? 0.8 : 1,
                 },
               ]}
             >
-              <Text
-                style={[
-                  styles.openText,
-                  {
-                    color: valid ? c.accentInk : c.muted,
-                  },
-                ]}
-              >
-                Ouvrir
-              </Text>
+              <ArrowUp
+                size={19}
+                color={canSend ? c.accentInk : c.muted}
+              />
             </Pressable>
           </View>
         </Animated.View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
+  page: {
     flex: 1,
+  },
+
+  pageInner: {
+    flex: 1,
+  },
+
+  header: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingBottom: 10,
   },
 
-  card: {
-    width: '100%',
-    maxWidth: 380,
-    borderRadius: RADIUS.xl,
-    padding: 22,
-    gap: 20,
-  },
-
-  heading: {
-    gap: 6,
+  cancel: {
+    fontSize: 15,
+    fontWeight: '500',
   },
 
   title: {
-    fontSize: 20,
+    fontSize: 16,
     fontWeight: '700',
-    letterSpacing: -0.6,
+    letterSpacing: -0.3,
   },
 
-  subtitle: {
+  headerSpacer: {
+    width: 58,
+  },
+
+  recipientsArea: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+
+  toLabel: {
+    fontSize: 15,
+    fontWeight: '500',
+    paddingTop: 8,
+  },
+
+  recipientsContent: {
+    flex: 1,
+    gap: 6,
+  },
+
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: RADIUS.full,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    maxWidth: '100%',
+  },
+
+  chipText: {
     fontSize: 13,
-    lineHeight: 19,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+
+  addressInput: {
+    fontSize: 15,
+    paddingHorizontal: 0,
+    paddingVertical: 6,
+  },
+
+  contactList: {
+    flex: 1,
+    paddingHorizontal: 10,
+  },
+
+  contactRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 9,
+    borderRadius: RADIUS.md,
+  },
+
+  addIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  contactInfo: {
+    flex: 1,
+    gap: 2,
+    minWidth: 0,
+  },
+
+  contactName: {
+    fontSize: 15,
+    fontWeight: '600',
+    letterSpacing: -0.2,
+  },
+
+  contactNumber: {
+    fontSize: 12,
     fontWeight: '400',
   },
 
-  input: {
-    borderRadius: RADIUS.md,
+  empty: {
+    fontSize: 13,
+    paddingHorizontal: 8,
+    paddingVertical: 14,
+  },
+
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 9,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+
+  bodyInput: {
+    flex: 1,
+    borderRadius: RADIUS.lg,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 14,
-    paddingVertical: 13,
-    fontSize: 16,
+    paddingVertical: 10,
+    fontSize: 15,
+    minHeight: 42,
+    maxHeight: 120,
   },
 
-  row: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 9,
-  },
-
-  button: {
-    minWidth: 88,
+  sendButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: RADIUS.md,
-    paddingHorizontal: 18,
-    paddingVertical: 11,
-  },
-
-  cancelButton: {
-    minWidth: 94,
-  },
-
-  cancelText: {
-    fontSize: 14,
-    fontWeight: '600',
-  },
-
-  openText: {
-    fontSize: 14,
-    fontWeight: '600',
+    marginBottom: 2,
   },
 });

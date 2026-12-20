@@ -104,6 +104,7 @@ export function Navigator() {
             threadId={top.threadId}
             address={top.address}
             contactName={top.contactName}
+            focusMessageId={top.focusMessageId}
             onBack={pop}
             onOpenSettings={() =>
               push({
@@ -130,8 +131,14 @@ export function Navigator() {
         return (
           <SearchScreen
             onBack={pop}
-            onOpenConversation={(threadId, address, contactName) =>
-              replace({ name: 'conversation', threadId, address, contactName })
+            onOpenConversation={(threadId, address, contactName, messageId) =>
+              replace({
+                name: 'conversation',
+                threadId,
+                address,
+                contactName,
+                focusMessageId: messageId,
+              })
             }
           />
         );

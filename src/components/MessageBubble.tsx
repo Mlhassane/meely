@@ -40,6 +40,21 @@ interface Props {
   textScale?: number;
   reaction?: ReactionKey | null;
   onReact?: (reaction: ReactionKey | null) => void;
+  /** Copie le texte du message (menu contextuel). */
+  onCopy?: () => void;
+  /** Partage le texte du message via la feuille système. */
+  onShare?: () => void;
+  /** Renvoie un message dont l'envoi a échoué. */
+  onRetry?: () => void;
+  /** Supprime le message du téléphone. */
+  onDelete?: () => void;
+  /** Mode sélection multiple : le tap sélectionne au lieu d'agir. */
+  selectable?: boolean;
+  selected?: boolean;
+  onToggleSelect?: () => void;
+  onSelectMode?: () => void;
+  /** Surbrillance temporaire (saut depuis la recherche). */
+  highlight?: boolean;
 }
 
 const TIGHT = 4;
@@ -54,6 +69,15 @@ function MessageBubbleBase({
   textScale = 1,
   reaction,
   onReact,
+  onCopy,
+  onShare,
+  onRetry,
+  onDelete,
+  selectable = false,
+  selected = false,
+  onToggleSelect,
+  onSelectMode,
+  highlight = false,
 }: Props) {
   const c = useTheme();
   const reduce = useReduceMotion();
@@ -258,11 +282,29 @@ function MessageBubbleBase({
             ref={bubbleRef}
             onLongPress={openPicker}
             delayLongPress={260}
+            onPress={
+              selectable
+                ? onToggleSelect
+                : failed
+                  ? onRetry
+                  : undefined
+            }
             onPressIn={() => pressTo(0.97)}
             onPressOut={() => pressTo(1)}
             accessibilityRole="button"
-            accessibilityHint="Appui long pour réagir"
-            style={[bubbleStyle, failed && styles.failed]}
+            accessibilityHint={
+              failed
+                ? 'Message non envoyé. Appuyer pour réessayer.'
+                : 'Appui long pour réagir'
+            }
+            style={[
+              bubbleStyle,
+              failed && styles.failed,
+              (highlight || selected) && [
+                styles.highlight,
+                { borderColor: c.accent },
+              ],
+            ]}
           >
             <Text
               textBreakStrategy="simple"
@@ -321,7 +363,7 @@ function MessageBubbleBase({
           <View style={styles.meta}>
             {failed ? (
               <Text style={[styles.time, { color: c.danger }]}>
-                Échec de l’envoi
+                Échec de l’envoi · appuyer pour réessayer
               </Text>
             ) : null}
 
@@ -341,6 +383,38 @@ function MessageBubbleBase({
           outgoing={outgoing}
           selected={current}
           onSelect={select}
+          onCopy={
+            onCopy
+              ? () => {
+                  onCopy();
+                  setPickerOpen(false);
+                }
+              : undefined
+          }
+          onShare={
+            onShare
+              ? () => {
+                  onShare();
+                  setPickerOpen(false);
+                }
+              : undefined
+          }
+          onDelete={
+            onDelete
+              ? () => {
+                  onDelete();
+                  setPickerOpen(false);
+                }
+              : undefined
+          }
+          onSelectMode={
+            onSelectMode
+              ? () => {
+                  onSelectMode();
+                  setPickerOpen(false);
+                }
+              : undefined
+          }
           onClose={() => setPickerOpen(false)}
         >
           <View style={bubbleStyle}>
@@ -412,6 +486,10 @@ const styles = StyleSheet.create({
 
   failed: {
     opacity: 0.55,
+  },
+
+  highlight: {
+    borderWidth: 2,
   },
 
   body: {

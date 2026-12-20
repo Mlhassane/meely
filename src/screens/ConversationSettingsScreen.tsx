@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Alert,
   Linking,
   Pressable,
   ScrollView,
@@ -14,6 +15,7 @@ import {
   Copy,
   Archive,
   Phone,
+  Trash2,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -23,6 +25,7 @@ import { IconButton } from '../components/IconButton';
 import { Segmented } from '../components/Segmented';
 import {
   copyTextToClipboard,
+  deleteThread,
   setArchived,
   setBlocked,
 } from '../services/sms';
@@ -141,12 +144,40 @@ export function ConversationSettingsScreen({
     }
   };
 
+  const remove = () => {
+    Alert.alert(
+      'Supprimer la conversation ?',
+      `Tous les messages avec ${name} seront définitivement supprimés.`,
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Supprimer',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteThread(threadId);
+              onDone();
+            } catch {
+              setError('La conversation n’a pas pu être supprimée.');
+            }
+          },
+        },
+      ],
+    );
+  };
+
   const dangerActions = [
     {
       label: 'Bloquer le contact',
       icon: <Ban size={19} color={c.danger} />,
       color: c.danger,
       onPress: block,
+    },
+    {
+      label: 'Supprimer la conversation',
+      icon: <Trash2 size={19} color={c.danger} />,
+      color: c.danger,
+      onPress: remove,
     },
   ];
 

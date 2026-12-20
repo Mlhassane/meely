@@ -86,6 +86,11 @@
         </intent-filter>
       </service>
 
+      <!-- Réponse rapide depuis la notification. -->
+      <receiver
+        android:name=".sms.ReplyReceiver"
+        android:exported="false" />
+
       <!-- Réception SMS en mode dev quand meely n'est pas l'app par défaut. -->
       <receiver
         android:name=".sms.SmsReceivedReceiver"
