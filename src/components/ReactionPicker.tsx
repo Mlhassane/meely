@@ -83,6 +83,8 @@ interface Props {
   onCopy?: () => void;
   onShare?: () => void;
   onDelete?: () => void;
+  /** Citer ce message dans le composer. */
+  onReply?: () => void;
   /** Entre en mode sélection multiple depuis cette bulle. */
   onSelectMode?: () => void;
   onClose: () => void;
@@ -111,6 +113,7 @@ export function ReactionPicker({
   onCopy,
   onShare,
   onDelete,
+  onReply,
   onSelectMode,
   onClose,
   children,
@@ -120,13 +123,20 @@ export function ReactionPicker({
 
   if (!visible) return null;
 
-  const actionCount = [onCopy, onShare, onDelete, onSelectMode].filter(
-    Boolean,
-  ).length;
+  const actionCount = [
+    onCopy,
+    onShare,
+    onDelete,
+    onReply,
+    onSelectMode,
+  ].filter(Boolean).length;
 
   const hasActions = actionCount > 0;
-  // Deux boutons par ligne au-delà de deux actions.
-  const actionsHeight = hasActions ? (actionCount > 2 ? 74 : 34) : 0;
+  // Deux boutons par ligne.
+  const actionRows = Math.ceil(actionCount / 2);
+  const actionsHeight = hasActions
+    ? actionRows * 34 + (actionRows - 1) * 6
+    : 0;
 
   const preferredLeft = anchor
     ? outgoing
@@ -311,6 +321,25 @@ export function ReactionPicker({
               >
                 <Text style={[styles.actionText, { color: c.text }]}>
                   Sélectionner
+                </Text>
+              </Pressable>
+            ) : null}
+
+            {onReply ? (
+              <Pressable
+                onPress={onReply}
+                accessibilityRole="button"
+                accessibilityLabel="Répondre au message"
+                style={({ pressed }) => [
+                  styles.action,
+                  {
+                    backgroundColor: pressed ? c.surfaceAlt : c.surface,
+                    borderColor: c.outline,
+                  },
+                ]}
+              >
+                <Text style={[styles.actionText, { color: c.text }]}>
+                  Répondre
                 </Text>
               </Pressable>
             ) : null}

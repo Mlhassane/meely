@@ -48,6 +48,8 @@ interface Props {
   onRetry?: () => void;
   /** Supprime le message du téléphone. */
   onDelete?: () => void;
+  /** Cite ce message dans le composer. */
+  onReply?: () => void;
   /** Mode sélection multiple : le tap sélectionne au lieu d'agir. */
   selectable?: boolean;
   selected?: boolean;
@@ -73,6 +75,7 @@ function MessageBubbleBase({
   onShare,
   onRetry,
   onDelete,
+  onReply,
   selectable = false,
   selected = false,
   onToggleSelect,
@@ -368,7 +371,21 @@ function MessageBubbleBase({
             ) : null}
 
             {statusAnchor && outgoing && !failed ? (
-              <Text style={[styles.time, { color: c.accent }]}>Envoyé</Text>
+              <Text
+                style={[
+                  styles.time,
+                  {
+                    color:
+                      message.status === 'failed' ? c.danger : c.accent,
+                  },
+                ]}
+              >
+                {message.status === 'delivered'
+                  ? 'Livré'
+                  : message.status === 'failed'
+                    ? 'Non envoyé'
+                    : 'Envoyé'}
+              </Text>
             ) : null}
           </View>
         ) : null}
@@ -411,6 +428,14 @@ function MessageBubbleBase({
             onSelectMode
               ? () => {
                   onSelectMode();
+                  setPickerOpen(false);
+                }
+              : undefined
+          }
+          onReply={
+            onReply
+              ? () => {
+                  onReply();
                   setPickerOpen(false);
                 }
               : undefined

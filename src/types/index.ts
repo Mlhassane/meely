@@ -22,6 +22,8 @@ export interface SmsMessage {
   date: number;
   type: MessageType;
   read: boolean;
+  /** Accusé d'envoi/livraison (messages envoyés, Android). */
+  status?: 'sent' | 'delivered' | 'failed';
   /** Effet d'entrée choisi à l'envoi (optimiste uniquement, absent = lancement par défaut). */
   effect?: MessageEffect;
 }

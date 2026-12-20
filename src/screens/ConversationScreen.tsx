@@ -595,6 +595,8 @@ export function ConversationScreen({
   const [selectedIds, setSelectedIds] = useState<Set<number>>(
     () => new Set(),
   );
+  // Message cité dans le composer (réponse).
+  const [replyTo, setReplyTo] = useState<SmsMessage | null>(null);
 
   const name = displayName(contactName, address);
 
@@ -808,9 +810,15 @@ export function ConversationScreen({
   // Envoi du message.
   const send = useCallback(
     async (effect?: MessageEffect, bodyOverride?: string) => {
-      const body = (bodyOverride ?? draft).trim();
+      const raw = (bodyOverride ?? draft).trim();
 
-      if (!body || sending) return;
+      if (!raw || sending) return;
+
+      // Réponse citée : convention texte « > … » lisible par tous les SMS.
+      const quoted = replyTo
+        ? `> ${replyTo.body.replace(/\n/g, '\n> ').slice(0, 160)}\n\n`
+        : '';
+      const body = quoted + raw;
 
       // Détection automatique façon iMessage : un mot-clé festif dans le
       // texte déclenche l'effet plein écran, sauf choix manuel prioritaire
@@ -841,6 +849,7 @@ export function ConversationScreen({
       setShowSuggestions(false);
       cloudForRef.current = -1;
       setDraft('');
+      setReplyTo(null);
       pinned.current = true;
 
       // La bulle optimiste apparaît aussitôt dans le fil ; son animation
@@ -893,6 +902,7 @@ export function ConversationScreen({
       reduceMotion,
       effectsEnabled,
       sendSoundEnabled,
+      replyTo,
     ],
   );
 
@@ -1299,6 +1309,7 @@ export function ConversationScreen({
           selected={selectedIds.has(item.message.id)}
           onToggleSelect={() => toggleSelected(item.message.id)}
           onSelectMode={() => setSelectedIds(new Set([item.message.id]))}
+          onReply={() => setReplyTo(item.message)}
           highlight={highlightId != null && item.message.id === highlightId}
         />
       ),
@@ -1389,6 +1400,47 @@ export function ConversationScreen({
 
         {/* Composer */}
         <View style={styles.composerContainer}>
+          {/* Réponse citée en cours */}
+          {replyTo ? (
+            <View
+              style={[
+                styles.replyBar,
+                {
+                  backgroundColor: c.surface,
+                  borderColor: c.outline,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.replyAccent,
+                  { backgroundColor: c.accent },
+                ]}
+              />
+              <View style={styles.replyContent}>
+                <Text
+                  style={[styles.replyName, { color: c.accent }]}
+                  numberOfLines={1}
+                >
+                  {displayName(replyTo.contactName, replyTo.address)}
+                </Text>
+                <Text
+                  style={[styles.replyText, { color: c.muted }]}
+                  numberOfLines={1}
+                >
+                  {replyTo.body}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setReplyTo(null)}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Annuler la réponse"
+              >
+                <X size={16} color={c.muted} />
+              </Pressable>
+            </View>
+          ) : null}
           {/* Réponses suggérées (locales, ou IA si clé configurée) */}
           {(localSuggestions.length > 0 || hasProvider) &&
           canReplyToLatest &&
@@ -1830,6 +1882,39 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'flex-end',
     gap: 24,
+  },
+
+  replyBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: 12,
+    marginBottom: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+
+  replyAccent: {
+    width: 3,
+    alignSelf: 'stretch',
+    borderRadius: 2,
+  },
+
+  replyContent: {
+    flex: 1,
+    gap: 1,
+    minWidth: 0,
+  },
+
+  replyName: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+
+  replyText: {
+    fontSize: 13,
   },
 
   composerContainer: {position: 'absolute',

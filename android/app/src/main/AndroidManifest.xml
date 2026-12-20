@@ -96,6 +96,11 @@
         android:name=".sms.NotificationActionReceiver"
         android:exported="false" />
 
+      <!-- Accusés d'envoi et de livraison des SMS. -->
+      <receiver
+        android:name=".sms.SmsStatusReceiver"
+        android:exported="false" />
+
       <!-- Réception SMS en mode dev quand meely n'est pas l'app par défaut. -->
       <receiver
         android:name=".sms.SmsReceivedReceiver"

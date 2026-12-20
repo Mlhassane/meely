@@ -2,9 +2,11 @@ package com.meely.sms
 
 import android.Manifest
 import android.app.Activity
+import android.app.PendingIntent
 import android.app.role.RoleManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.media.AudioAttributes
@@ -14,6 +16,7 @@ import android.security.keystore.KeyProperties
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.Cursor
+import android.net.Uri
 import android.os.Build
 import android.provider.ContactsContract
 import android.provider.Telephony
@@ -428,6 +431,8 @@ class MeelySmsModule(private val reactContext: ReactApplicationContext) :
             },
         )
         map.putBoolean("read", read)
+        // Accusé d'envoi/livraison éventuel (stocké par SmsStatusReceiver).
+        SmsStatusReceiver.statusOf(reactContext, id)?.let { map.putString("status", it) }
         return map
     }
 
@@ -451,13 +456,10 @@ class MeelySmsModule(private val reactContext: ReactApplicationContext) :
             } ?: throw IllegalStateException("SmsManager indisponible")
 
             val parts = smsManager.divideMessage(body)
-            // Un échec ici signifie que le SMS n'est pas parti : on laisse
-            // l'exception remonter pour prévenir l'utilisateur.
-            smsManager.sendMultipartTextMessage(address, null, parts, null, null)
 
-            // Le SMS est parti. L'écriture dans l'historique ne doit jamais
-            // faire échouer l'envoi : sans le rôle d'app SMS par défaut le
-            // provider refuse l'écriture (pas de WRITE_SMS).
+            // La ligne d'historique est écrite avant l'envoi pour connaître son
+            // identifiant : les accusés d'envoi/livraison y sont rattachés.
+            var messageUri: Uri? = null
             var threadId = -1L
             try {
                 threadId = Telephony.Threads.getOrCreateThreadId(reactContext, address)
@@ -467,14 +469,80 @@ class MeelySmsModule(private val reactContext: ReactApplicationContext) :
                     put(Telephony.Sms.BODY, body)
                     put(Telephony.Sms.DATE, System.currentTimeMillis())
                     put(Telephony.Sms.READ, 1)
-                    put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_SENT)
+                    put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_OUTBOX)
                 }
-                reactContext.contentResolver.insert(Telephony.Sms.CONTENT_URI, values)
+                messageUri = reactContext.contentResolver.insert(Telephony.Sms.CONTENT_URI, values)
             } catch (_: Exception) {
-                // Historique indisponible : le SMS reste envoyé.
+                // Sans le rôle d'app SMS par défaut le provider refuse
+                // l'écriture : le SMS part quand même, sans accusés.
+            }
+
+            val messageId = messageUri?.let { ContentUris.parseId(it) } ?: -1L
+            val sentIntents = ArrayList<PendingIntent>()
+            val deliveredIntents = ArrayList<PendingIntent>()
+
+            if (messageId >= 0) {
+                for (part in parts.indices) {
+                    sentIntents.add(
+                        statusIntent(SmsStatusReceiver.ACTION_SENT, messageId, threadId, part),
+                    )
+                    deliveredIntents.add(
+                        statusIntent(SmsStatusReceiver.ACTION_DELIVERED, messageId, threadId, part),
+                    )
+                }
+            }
+
+            try {
+                // Un échec ici signifie que le SMS n'est pas parti : on laisse
+                // l'exception remonter pour prévenir l'utilisateur.
+                smsManager.sendMultipartTextMessage(
+                    address,
+                    null,
+                    parts,
+                    sentIntents.ifEmpty { null },
+                    deliveredIntents.ifEmpty { null },
+                )
+            } catch (e: Exception) {
+                if (messageUri != null) {
+                    try {
+                        reactContext.contentResolver.delete(messageUri, null, null)
+                    } catch (_: Exception) {}
+                }
+                throw e
+            }
+
+            // Envoi accepté : la ligne passe de « outbox » à « sent ».
+            if (messageUri != null) {
+                try {
+                    val values = ContentValues().apply {
+                        put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_SENT)
+                    }
+                    reactContext.contentResolver.update(messageUri, values, null, null)
+                } catch (_: Exception) {}
             }
             threadId.toInt()
         }
+    }
+
+    /** PendingIntent d'accusé d'envoi/livraison pour une partie de message. */
+    private fun statusIntent(
+        action: String,
+        messageId: Long,
+        threadId: Long,
+        part: Int,
+    ): PendingIntent {
+        val intent = Intent(reactContext, SmsStatusReceiver::class.java).apply {
+            this.action = action
+            putExtra(SmsStatusReceiver.EXTRA_MESSAGE_ID, messageId)
+            putExtra(SmsStatusReceiver.EXTRA_THREAD_ID, threadId)
+            putExtra(SmsStatusReceiver.EXTRA_PART, part)
+        }
+        return PendingIntent.getBroadcast(
+            reactContext,
+            (messageId * 10 + part).toInt() + action.hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 
     @ReactMethod
