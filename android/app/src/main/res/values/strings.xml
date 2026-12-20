@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">meely</string>
+    <string name="widget_description">Dernières conversations meely</string>
 </resources>

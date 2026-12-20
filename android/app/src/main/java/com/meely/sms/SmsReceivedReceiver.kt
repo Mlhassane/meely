@@ -32,6 +32,7 @@ class SmsReceivedReceiver : BroadcastReceiver() {
         } catch (_: Exception) {
             // Une notification ratée ne doit pas faire planter l'app.
         }
+        MeelyWidgetProvider.refreshAll(context)
         try {
             SmsEvents.notifyReceived(threadId)
         } catch (_: Exception) {

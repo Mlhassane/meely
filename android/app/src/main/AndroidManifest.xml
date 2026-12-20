@@ -101,6 +101,18 @@
         android:name=".sms.SmsStatusReceiver"
         android:exported="false" />
 
+      <!-- Widget d'écran d'accueil : dernières conversations. -->
+      <receiver
+        android:name=".sms.MeelyWidgetProvider"
+        android:exported="false">
+        <intent-filter>
+          <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+        </intent-filter>
+        <meta-data
+          android:name="android.appwidget.provider"
+          android:resource="@xml/meely_widget_info" />
+      </receiver>
+
       <!-- Réception SMS en mode dev quand meely n'est pas l'app par défaut. -->
       <receiver
         android:name=".sms.SmsReceivedReceiver"
